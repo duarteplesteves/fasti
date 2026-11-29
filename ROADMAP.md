@@ -166,7 +166,6 @@ Deferred past `1.0`, in no order.
 
 - **Capacity > 1.** Guard: nothing in the Adapter contract or Conformance Suite assumes capacity 1; the Postgres `EXCLUDE` backstop is documented as capacity-1 only.
 - **Multi-resource atomic bookings.** Workaround: several `book` calls linked by a Developer Field such as `groupId`.
-- **Multi-resource convenience Actions** ("find any free Resource", e.g. `findFirstAvailableSlot`), built on single-resource queries ([ADR 006](./docs/adr/006-single-resource-scoping.md)).
 - **Monthly recurrence.** Guard: recurrence is already one `frequency`-discriminated value (milestone 2).
 - **Recurring booking series.**
 - **Holds that expire**: a Status that blocks only until a deadline; it has to fit with ADR 009's "blocking comes from Status alone".

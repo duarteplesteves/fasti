@@ -44,3 +44,7 @@ We choose option 3.
 A search's Grid-time count is its span in days times the Grid times in a day (1,440 ÷ `interval`, rounded up), because the Grid restarts at each local midnight. A DST day still counts as 24 hours. Dividing the span by `interval` let a large `interval` past the limit: every day has at least one Grid time, however large the `interval`.
 
 For an `interval` that divides a day, the count is unchanged. One that doesn't reaches the limit slightly sooner.
+
+## Amendment (2026-11-29): the budget is summed across Resources
+
+`findFirstSlot` searches several Resources in one call. Its budget is the number of Resources times one search's Grid-time count, so it is still at most 10,000 Grid times per call. There is no new constant. Over the limit, the issue is at `["resourceIds"]`, and its message names both ways out: smaller ranges or fewer Resources.
