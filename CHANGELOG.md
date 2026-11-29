@@ -1,5 +1,14 @@
 # @fastijs/scheduler
 
+## 0.9.0
+
+### Minor Changes
+
+- 90eea5a: New prebuilt `buffer` Policy: `buffer(schema, { minimum, appliesTo })` refuses a Booking closer than `minimum` minutes to a blocking Booking on the same Resource, on either side. The Booking being moved never counts against itself, and `findSlots` hides the slots that break it.
+- 7da62f6: New `findFirstSlot` Action: `scheduler.findFirstSlot({ resourceIds, from, to, duration, interval, timezone })` returns the earliest free Slot across the listed Resources, or `null` when none has one. A tie goes to the Resource listed first. Each Resource is judged as `findSlots` judges it, and the 10,000 Grid-time budget is summed across Resources.
+  
+  `findFirstSlot` is now a reserved scheduler key: a Plugin named `findFirstSlot` is refused by `defineSchema`.
+
 ## 0.8.3
 
 ### Patch Changes
