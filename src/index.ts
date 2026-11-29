@@ -135,6 +135,14 @@ export { notice } from "./framework/notice.js";
 
 export type { NoticeDetail, NoticeParams } from "./framework/notice.js";
 
+export { buffer } from "./framework/buffer.js";
+
+export type {
+  BufferDetail,
+  BufferParams,
+  BufferTarget,
+} from "./framework/buffer.js";
+
 export type {
   // oxlint-disable-next-line typescript/no-deprecated -- kept as a public export.
   ActionTarget,

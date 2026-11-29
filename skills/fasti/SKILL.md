@@ -31,6 +31,7 @@ fasti finds free slots and writes Bookings on the app's own database, with no do
 **What is bookable**
 
 - Opening hours exist only with `plugins: [availability()]` in the schema, followed by `scheduler.availability.set(...)`. Starts in the past are refused only with the `notice` Policy.
+- A gap between Bookings is the `buffer` Policy. Don't lengthen `end` to make one.
 - Unavailable periods (lunch, vacations) are Blocks, from the `blocks()` Plugin. A rule of the app's own is a Policy from `definePolicy`. A rule that needs the app's own tables is a veto in `also`.
 
 **Reading and ids**

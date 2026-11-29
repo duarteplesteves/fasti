@@ -43,6 +43,7 @@ const surface = [
       "AdapterError",
       "availability",
       "blocks",
+      "buffer",
       "column",
       "createScheduler",
       "defineHook",

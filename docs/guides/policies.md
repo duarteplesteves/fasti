@@ -4,7 +4,7 @@ fasti splits its checks in two ([ADR 014](../adr/014-invariants-and-relaxable-po
 
 |                | Invariant                                                                                          | Policy                                                          |
 | -------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| What           | Valid params, no overlap, a declared Transition, and a Booking that exists in the expected Status  | Any other rule: opening hours, notice, limits                   |
+| What           | Valid params, no overlap, a declared Transition, and a Booking that exists in the expected Status  | Any other rule: opening hours, notice, buffers, limits          |
 | Comes from     | fasti                                                                                              | You, or an installed Plugin                                     |
 | Can be skipped | Never                                                                                              | By name, on one call: `relax: ["notice"]`                       |
 | Fails as       | Its own error, alone                                                                               | `PolicyViolation`, listing every Policy that broke              |
@@ -36,6 +36,33 @@ await scheduler.cancel({ id }); // an hour before the start
 - `minimum` is whole minutes, at least 0; anything else throws. **`0` refuses starts in the past**, which fasti otherwise accepts.
 - It breaks when the start is before `earliest`, which is `now + minimum`. On `book` and `reschedule` that's the new start; on `cancel` and Transitions, the stored Booking's.
 - `name` defaults to `"notice"`. Rename it to register more than one.
+
+## `buffer`
+
+The prebuilt Policy: a minimum gap between Bookings on the same Resource.
+
+```typescript
+import { buffer, createScheduler } from "@fastijs/scheduler";
+
+const scheduler = createScheduler({
+  adapter,
+  schema,
+  // 15 free minutes before and after every Booking.
+  policies: [buffer(schema, { minimum: 15, appliesTo: ["book", "reschedule"] })],
+});
+
+await scheduler.book({ resourceId, start: at("11:05"), end: at("12:05") }); // next to 10:00–11:00
+// PolicyViolation: [{ policy: "buffer", detail: { conflicts: [{ kind: "booking", id, start, end }] }]
+```
+
+- `minimum` is whole minutes, from 0 to 44 640 (31 days); anything else throws. A gap of exactly `minimum` passes. `0` always passes.
+- Only **blocking** Bookings count, and never the Booking being moved: not on `reschedule`, a Transition, or `findSlots` with `excludeBookingId`.
+- The Booking being judged always counts as blocking. On `book` the candidate has no Status, so a `buffer` on `book` also refuses non-blocking Bookings (a request, a hold) near a blocking one.
+- `findSlots` hides the slots that break it, or lists them with `waived` under `relax: ["buffer"]`.
+- `appliesTo` can't name `cancel`: cancelling frees time. A Transition edge re-checks the stored Booking's range. Name only edges out of a non-blocking Status, such as `{ from: "request", to: "booked" }`. An edge between two blocking Statuses would refuse a Booking that was already allowed.
+- An overlap is still `SlotConflict` alone. The buffer reports only Bookings that are near without overlapping.
+- Blocks and opening hours aren't padded. For a different gap per Resource, write your own Policy.
+- `name` defaults to `"buffer"`. Rename it to register more than one.
 
 ## Write your own
 
