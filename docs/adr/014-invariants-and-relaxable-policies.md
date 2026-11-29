@@ -94,3 +94,12 @@ From checkpoint 9b (`0.7`), with Plugins (ADR 018):
 - **Plugin Policies** join the same pass. They run before the app's, in Plugin order, so `availability` still comes first when installed first. They're typed into `relax`, `waived` and `PolicyViolation` like the app's. They target `book`, `reschedule` and `cancel` only, never Transition edges, and their `load` reads the Plugin's own tables through `records`.
 - **Names** are unique across the app's Policies and every installed Plugin's: a clash is a type error and throws in `createScheduler`. `definePolicy` no longer reserves `availability`.
 - **`load`'s `reads`** lose `getRules` and `listBlocks`, leaving `getBooking` and `listBookings`. An app Policy can't read Plugin tables yet.
+
+## Amendment (2026-11-29): the prebuilt `buffer`
+
+fasti ships a second prebuilt Policy, `buffer(schema, { minimum, appliesTo, name? })`. It breaks when a blocking Booking on the same Resource is closer than `minimum` minutes to the candidate, on either side. It is built on `definePolicy` alone, so the Policy pass, `findSlots` and the Adapters don't change.
+
+- **One symmetric `minimum`, no `before`/`after`.** A Policy has one config for every Booking, so it can't tell which neighbour wants time before it and which wants time after. A Policy can't read Blocks either, so it can't pad them. One gap on both sides is the only rule it can enforce truthfully.
+- **Blocking Bookings only, and never the Booking itself.** The Booking being moved never counts: `previous` on `reschedule`, the stored Booking on an edge, and `excludeBookingId` in `findSlots`. The candidate always counts as blocking, because `book`'s candidate has no Status.
+- **Never on `cancel`.** Cancelling frees time. `appliesTo` excludes it in the types and throws at runtime. Edges between two blocking Statuses aren't refused, but the guide advises naming only edges out of a non-blocking Status.
+- **Units.** `minimum` is whole minutes, from 0 to `MAX_DURATION_MINUTES`, and anything else throws. `name` defaults to `"buffer"`. `detail` is `{ conflicts }`, the near Bookings, non-empty and sorted by start, then id. An overlap stays `SlotConflict` alone.
