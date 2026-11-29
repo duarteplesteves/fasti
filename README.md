@@ -6,11 +6,18 @@ Give it opening hours and it finds free slots, takes bookings, moves and cancels
 
 ```typescript
 // try.mts: needs no database. Run it with `node try.mts`.
-import { availability, column, createScheduler, defineSchema } from "@fastijs/scheduler";
+import {
+  availability,
+  column,
+  createScheduler,
+  defineSchema,
+} from "@fastijs/scheduler";
 import { memoryAdapter } from "@fastijs/scheduler/memory";
 
 const schema = defineSchema({
-  booking: { fields: { customerName: { type: column.text(), required: true } } },
+  booking: {
+    fields: { customerName: { type: column.text(), required: true } },
+  },
   plugins: [availability()], // opening hours
 });
 
@@ -23,8 +30,15 @@ await scheduler.availability.set({
   resourceId: "room-1",
   rules: [
     {
-      recurrence: { frequency: "weekly", interval: 1, daysOfWeek: [1, 2, 3, 4, 5] }, // Mon–Fri
-      timeWindow: { start: Temporal.PlainTime.from("09:00"), end: Temporal.PlainTime.from("17:00") },
+      recurrence: {
+        frequency: "weekly",
+        interval: 1,
+        daysOfWeek: [1, 2, 3, 4, 5],
+      }, // Mon–Fri
+      timeWindow: {
+        start: Temporal.PlainTime.from("09:00"),
+        end: Temporal.PlainTime.from("17:00"),
+      },
       timezone: "Europe/Lisbon",
     },
   ],
@@ -102,7 +116,9 @@ import { bookingTable, recordTables } from "@fastijs/scheduler/drizzle/pg";
 
 export const schema = defineSchema({
   // Developer Fields: your own columns on each Booking.
-  booking: { fields: { customerName: { type: column.text(), required: true } } },
+  booking: {
+    fields: { customerName: { type: column.text(), required: true } },
+  },
   // Opening hours. Without this Plugin, every time outside a Booking is bookable.
   plugins: [availability()],
 });
@@ -123,7 +139,9 @@ import { drizzleAdapter } from "@fastijs/scheduler/drizzle/pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-const db = drizzle({ client: new Pool({ connectionString: process.env.DATABASE_URL }) });
+const db = drizzle({
+  client: new Pool({ connectionString: process.env.DATABASE_URL }),
+});
 const scheduler = createScheduler({ adapter: drizzleAdapter(db), schema });
 
 const result = await scheduler.book({
@@ -150,13 +168,13 @@ if (result.ok) {
 
 A few words are used throughout (the full list is in the [glossary](./GLOSSARY.md)):
 
-| Term         | Meaning                                                                                  |
-| ------------ | ---------------------------------------------------------------------------------------- |
-| **Resource** | Anything bookable: a person, a room, a machine. fasti only knows its `resourceId`.        |
-| **Booking**  | A `[start, end)` range on one Resource, with a Status and your own fields.                |
-| **Slot**     | A free range `findSlots` returns, ready to book.                                          |
-| **Action**   | A method on the scheduler: `book`, `cancel`, `findSlots`, …                               |
-| **Adapter**  | What connects fasti to your database.                                                     |
+| Term         | Meaning                                                                            |
+| ------------ | ---------------------------------------------------------------------------------- |
+| **Resource** | Anything bookable: a person, a room, a machine. fasti only knows its `resourceId`. |
+| **Booking**  | A `[start, end)` range on one Resource, with a Status and your own fields.         |
+| **Slot**     | A free range `findSlots` returns, ready to book.                                   |
+| **Action**   | A method on the scheduler: `book`, `cancel`, `findSlots`, …                        |
+| **Adapter**  | What connects fasti to your database.                                              |
 
 Every write Action goes through the same steps. This is `book`:
 
@@ -183,23 +201,23 @@ The split between 2 and 3 matters most ([ADR 014](./docs/adr/014-invariants-and-
 
 ## Which piece do I need?
 
-| I want to…                                                   | Use                                                                        |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| Set opening hours                                            | The [`availability()`](./docs/guides/actions.md#opening-hours) Plugin       |
-| Block out lunch, a vacation or a meeting                     | The [`blocks()`](./docs/guides/blocks.md) Plugin                            |
-| Refuse past or last-minute bookings                          | The prebuilt [`notice`](./docs/guides/policies.md#notice) Policy            |
-| Keep time between bookings                                   | The prebuilt [`buffer`](./docs/guides/policies.md#buffer) Policy            |
-| Enforce my own rule ("max 4 a day")                          | A [Policy](./docs/guides/policies.md)                                       |
-| Let staff break a rule on one call                           | [`relax`](./docs/guides/policies.md#relax-and-waived)                       |
-| Add requests, no-shows or check-ins                          | [Statuses and Transitions](./docs/guides/statuses.md)                       |
-| Spend a credit or take stock together with the booking       | [`also`](./docs/guides/also.md)                                             |
-| Refuse a booking based on my own tables                      | [`also`](./docs/guides/also.md), with a veto                                |
-| Write an audit row on every change                           | An [in-transaction Hook](./docs/guides/hooks.md#in-the-transaction)         |
-| Send an email after every booking                            | An [after-commit Hook](./docs/guides/hooks.md#after-the-commit)             |
-| Show the times a Booking could move to                       | `findSlots` with [`excludeBookingId`](./docs/guides/actions.md#findslots)   |
-| Add a whole feature, with its own tables and Actions         | A [Plugin](./docs/guides/plugins.md)                                        |
-| Rename tables or columns, or use my own id type              | [`defineSchema`](./docs/guides/schema.md)                                   |
-| Only do the slot math, on data I already have                | [The Core](./docs/guides/core.md)                                           |
+| I want to…                                             | Use                                                                       |
+| ------------------------------------------------------ | ------------------------------------------------------------------------- |
+| Set opening hours                                      | The [`availability()`](./docs/guides/actions.md#opening-hours) Plugin     |
+| Block out lunch, a vacation or a meeting               | The [`blocks()`](./docs/guides/blocks.md) Plugin                          |
+| Refuse past or last-minute bookings                    | The prebuilt [`notice`](./docs/guides/policies.md#notice) Policy          |
+| Keep time between bookings                             | The prebuilt [`buffer`](./docs/guides/policies.md#buffer) Policy          |
+| Enforce my own rule ("max 4 a day")                    | A [Policy](./docs/guides/policies.md)                                     |
+| Let staff break a rule on one call                     | [`relax`](./docs/guides/policies.md#relax-and-waived)                     |
+| Add requests, no-shows or check-ins                    | [Statuses and Transitions](./docs/guides/statuses.md)                     |
+| Spend a credit or take stock together with the booking | [`also`](./docs/guides/also.md)                                           |
+| Refuse a booking based on my own tables                | [`also`](./docs/guides/also.md), with a veto                              |
+| Write an audit row on every change                     | An [in-transaction Hook](./docs/guides/hooks.md#in-the-transaction)       |
+| Send an email after every booking                      | An [after-commit Hook](./docs/guides/hooks.md#after-the-commit)           |
+| Show the times a Booking could move to                 | `findSlots` with [`excludeBookingId`](./docs/guides/actions.md#findslots) |
+| Add a whole feature, with its own tables and Actions   | A [Plugin](./docs/guides/plugins.md)                                      |
+| Rename tables or columns, or use my own id type        | [`defineSchema`](./docs/guides/schema.md)                                 |
+| Only do the slot math, on data I already have          | [The Core](./docs/guides/core.md)                                         |
 
 ## Features by example
 
@@ -207,18 +225,23 @@ Each example stands alone. `at` and `scheduler` are as in the first one, `adapte
 
 ### Actions
 
-| Action                               | What it does                                                     |
-| ------------------------------------ | ---------------------------------------------------------------- |
-| `findSlots`                          | Lists the free slots on a Resource                               |
-| `book`                               | Creates a Booking                                                |
-| `reschedule`                         | Moves a Booking in time, or to another Resource                  |
-| `cancel`                             | Cancels a Booking and frees its slot; safe to repeat             |
-| `transition`                         | Moves a Booking to another [Status](#statuses)                   |
-| `availability.set`, `.get`           | Replaces or reads opening hours, with `availability()`           |
-| `blocks.create`, `.update`, `.delete`, `.list` | Manages [Blocks](#blocks), with `blocks()`             |
+| Action                                         | What it does                                               |
+| ---------------------------------------------- | ---------------------------------------------------------- |
+| `findSlots`                                    | Lists the free slots on a Resource                         |
+| `findFirstSlot`                                | The earliest free slot across several Resources, or `null` |
+| `book`                                         | Creates a Booking                                          |
+| `reschedule`                                   | Moves a Booking in time, or to another Resource            |
+| `cancel`                                       | Cancels a Booking and frees its slot; safe to repeat       |
+| `transition`                                   | Moves a Booking to another [Status](#statuses)             |
+| `availability.set`, `.get`                     | Replaces or reads opening hours, with `availability()`     |
+| `blocks.create`, `.update`, `.delete`, `.list` | Manages [Blocks](#blocks), with `blocks()`                 |
 
 ```typescript
-const moved = await scheduler.reschedule({ id: booking.id, start: at("10:00"), end: at("10:30") });
+const moved = await scheduler.reschedule({
+  id: booking.id,
+  start: at("10:00"),
+  end: at("10:30"),
+});
 
 const cancelled = await scheduler.cancel({ id: booking.id });
 // { ok: true, value: { booking, alreadyCancelled: false } }
@@ -275,7 +298,12 @@ await scheduler.blocks.create({
   fields: { reason: "lunch" },
 });
 
-await scheduler.book({ resourceId: "room-1", start: at("12:30"), end: at("13:00"), fields });
+await scheduler.book({
+  resourceId: "room-1",
+  start: at("12:30"),
+  end: at("13:00"),
+  fields,
+});
 // { ok: false, error: { _tag: "SlotConflict", conflicts: [{ kind: "block", … }] } }
 ```
 
@@ -367,13 +395,13 @@ await scheduler.book(theEveBefore); // PolicyViolation: [{ policy: "holidayEve",
 
 ## Databases
 
-| Database            | Adapter                             | Notes                                                                    |
-| ------------------- | ----------------------------------- | ------------------------------------------------------------------------ |
-| Postgres, Drizzle   | `@fastijs/scheduler/drizzle/pg`     | `drizzle-orm` 1.0 RC.5+. Includes the overlap backstop.                   |
-| SQLite, Drizzle     | `@fastijs/scheduler/drizzle/sqlite` | libsql file databases, one writer process. No backstop.                   |
-| Postgres, Prisma 8  | `@fastijs/scheduler/prisma`         | Experimental while Prisma 8 is an RC.                                     |
-| In memory           | `@fastijs/scheduler/memory`         | For tests and prototypes.                                                 |
-| Anything else       | `@fastijs/scheduler/adapter`        | [Write your own](./docs/guides/custom-adapter.md) and prove it with the published tests. |
+| Database           | Adapter                             | Notes                                                                                    |
+| ------------------ | ----------------------------------- | ---------------------------------------------------------------------------------------- |
+| Postgres, Drizzle  | `@fastijs/scheduler/drizzle/pg`     | `drizzle-orm` 1.0 RC.5+. Includes the overlap backstop.                                  |
+| SQLite, Drizzle    | `@fastijs/scheduler/drizzle/sqlite` | libsql file databases, one writer process. No backstop.                                  |
+| Postgres, Prisma 8 | `@fastijs/scheduler/prisma`         | Experimental while Prisma 8 is an RC.                                                    |
+| In memory          | `@fastijs/scheduler/memory`         | For tests and prototypes.                                                                |
+| Anything else      | `@fastijs/scheduler/adapter`        | [Write your own](./docs/guides/custom-adapter.md) and prove it with the published tests. |
 
 → [Databases](./docs/guides/databases.md): setup, indexes, the backstop and each database's limits.
 
@@ -381,37 +409,37 @@ await scheduler.book(theEveBefore); // PolicyViolation: [{ policy: "holidayEve",
 
 **Guides**
 
-| Guide                                                    | Read it to                                                         |
-| -------------------------------------------------------- | ------------------------------------------------------------------ |
-| [Actions](./docs/guides/actions.md)                      | Look up an Action's params, value, errors and limits                |
-| [Schema](./docs/guides/schema.md)                        | Add fields, rename tables and columns, type your ids                |
-| [Statuses and Transitions](./docs/guides/statuses.md)    | Model your own booking lifecycle                                    |
-| [Policies](./docs/guides/policies.md)                    | Decide when a booking change is allowed                             |
-| [Blocks](./docs/guides/blocks.md)                        | Make a Resource unbookable for a while                              |
-| [`also`](./docs/guides/also.md)                          | Write your own rows in fasti's transaction, or veto it              |
-| [Hooks](./docs/guides/hooks.md)                          | Run code on every change                                            |
-| [Plugins](./docs/guides/plugins.md)                      | Write your own extension                                            |
-| [Effect](./docs/guides/effect.md)                        | Use fasti as an Effect service                                      |
-| [Databases](./docs/guides/databases.md)                  | Set up Postgres or SQLite                                           |
-| [Custom Adapters](./docs/guides/custom-adapter.md)       | Connect another database, and test it                               |
-| [The Core](./docs/guides/core.md)                        | Use the slot math alone, with no database                           |
-| [Migrating](./docs/guides/migrating.md)                  | Upgrade from `0.6`                                                  |
+| Guide                                                 | Read it to                                             |
+| ----------------------------------------------------- | ------------------------------------------------------ |
+| [Actions](./docs/guides/actions.md)                   | Look up an Action's params, value, errors and limits   |
+| [Schema](./docs/guides/schema.md)                     | Add fields, rename tables and columns, type your ids   |
+| [Statuses and Transitions](./docs/guides/statuses.md) | Model your own booking lifecycle                       |
+| [Policies](./docs/guides/policies.md)                 | Decide when a booking change is allowed                |
+| [Blocks](./docs/guides/blocks.md)                     | Make a Resource unbookable for a while                 |
+| [`also`](./docs/guides/also.md)                       | Write your own rows in fasti's transaction, or veto it |
+| [Hooks](./docs/guides/hooks.md)                       | Run code on every change                               |
+| [Plugins](./docs/guides/plugins.md)                   | Write your own extension                               |
+| [Effect](./docs/guides/effect.md)                     | Use fasti as an Effect service                         |
+| [Databases](./docs/guides/databases.md)               | Set up Postgres or SQLite                              |
+| [Custom Adapters](./docs/guides/custom-adapter.md)    | Connect another database, and test it                  |
+| [The Core](./docs/guides/core.md)                     | Use the slot math alone, with no database              |
+| [Migrating](./docs/guides/migrating.md)               | Upgrade from `0.6`                                     |
 
 **Reference:** [glossary](./GLOSSARY.md) · [decision records](./docs/adr/) · [changelog](./CHANGELOG.md) · [roadmap](./ROADMAP.md)
 
 **Entry points**
 
-| Import                              | What it holds                                                                                             |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Import                              | What it holds                                                                                                                                                |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `@fastijs/scheduler`                | `createScheduler`, `defineSchema`, `column`, `definePolicy`, `notice`, `buffer`, `defineHook`, `definePlugin`, `availability`, `blocks`, and the error types |
-| `@fastijs/scheduler/effect`         | `Scheduler`, the Effect form of the Actions, and the native `definePlugin`                                |
-| `@fastijs/scheduler/drizzle/pg`     | `drizzleAdapter`, `bookingTable`, `recordTables`, `backstopSql`                                           |
-| `@fastijs/scheduler/drizzle/sqlite` | `drizzleAdapter`, `bookingTable`, `recordTables` (also needs `@libsql/client`)                            |
-| `@fastijs/scheduler/prisma`         | `prismaAdapter`, `prismaModels`, `backstopSql`                                                            |
-| `@fastijs/scheduler/memory`         | `memoryAdapter`                                                                                           |
-| `@fastijs/scheduler/adapter`        | `defineAdapter` and the Adapter contract types                                                            |
-| `@fastijs/scheduler/testing`        | `testAdapter`, the Conformance Suite every Adapter must pass (needs `vitest`)                             |
-| `@fastijs/scheduler/core`           | The Core: stateless functions, no runtime dependencies                                                    |
+| `@fastijs/scheduler/effect`         | `Scheduler`, the Effect form of the Actions, and the native `definePlugin`                                                                                   |
+| `@fastijs/scheduler/drizzle/pg`     | `drizzleAdapter`, `bookingTable`, `recordTables`, `backstopSql`                                                                                              |
+| `@fastijs/scheduler/drizzle/sqlite` | `drizzleAdapter`, `bookingTable`, `recordTables` (also needs `@libsql/client`)                                                                               |
+| `@fastijs/scheduler/prisma`         | `prismaAdapter`, `prismaModels`, `backstopSql`                                                                                                               |
+| `@fastijs/scheduler/memory`         | `memoryAdapter`                                                                                                                                              |
+| `@fastijs/scheduler/adapter`        | `defineAdapter` and the Adapter contract types                                                                                                               |
+| `@fastijs/scheduler/testing`        | `testAdapter`, the Conformance Suite every Adapter must pass (needs `vitest`)                                                                                |
+| `@fastijs/scheduler/core`           | The Core: stateless functions, no runtime dependencies                                                                                                       |
 
 ## Development
 

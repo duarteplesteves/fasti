@@ -162,6 +162,7 @@ export type HasTables<S extends { readonly plugins: readonly Plugin[] }> = [
 const schedulerKeys = [
   "book",
   "cancel",
+  "findFirstSlot",
   "findSlots",
   "reschedule",
   "transition",

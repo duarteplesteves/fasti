@@ -1,0 +1,293 @@
+import { assert, describe, expect, it } from "vitest";
+
+import { defineAdapter } from "../adapter/index.js";
+import { createScheduler, definePolicy } from "../index.js";
+import { memoryAdapter } from "../memory/index.js";
+import {
+  uuidIdResources,
+  uuidIdSchema,
+} from "../test-utils/conformance-schemas.js";
+import { refuse } from "../test-utils/refuse.js";
+import { unwrap } from "../test-utils/results.js";
+import { mintBookingId } from "./booking-id.js";
+
+const schema = uuidIdSchema;
+const [a, b] = uuidIdResources;
+
+/** Weekdays 09:00–17:00 in Lisbon (UTC+1 in June). */
+const weekdays = {
+  exceptions: [],
+  recurrence: { daysOfWeek: [1, 2, 3, 4, 5], frequency: "weekly", interval: 1 },
+  timeWindow: {
+    end: Temporal.PlainTime.from("17:00"),
+    start: Temporal.PlainTime.from("09:00"),
+  },
+  timezone: "Europe/Lisbon",
+} as const;
+
+/** A memory Adapter with `weekdays` stored for both Resources. */
+async function seeded() {
+  const adapter = memoryAdapter();
+  const scheduler = createScheduler({ adapter, policies: [], schema });
+
+  for (const resourceId of [a, b]) {
+    unwrap(await scheduler.availability.set({ resourceId, rules: [weekdays] }));
+  }
+
+  return adapter;
+}
+
+/** Monday 3 June 2030, 09:00 Lisbon. */
+const nine = Temporal.Instant.from("2030-06-03T08:00:00Z");
+
+/** Monday 3 June 2030, hourly starts 08:00–16:00 Lisbon, on both Resources. */
+const day = {
+  duration: 60,
+  from: Temporal.Instant.from("2030-06-03T07:00:00Z"),
+  interval: 60,
+  resourceIds: [a, b],
+  timezone: "Europe/Lisbon",
+  to: Temporal.Instant.from("2030-06-03T16:00:00Z"),
+};
+
+/** An Adapter whose every verb fails the test. */
+const refusing = defineAdapter<undefined, "records">(() => ({
+  getRecord: refuse,
+  getBooking: refuse,
+  listRecords: refuse,
+  listBookings: refuse,
+  withResourceLock: refuse,
+}));
+
+describe("findFirstSlot", () => {
+  it("returns the earliest start across Resources", async () => {
+    const scheduler = createScheduler({
+      adapter: await seeded(),
+      policies: [],
+      schema,
+    });
+
+    unwrap(
+      await scheduler.book({
+        end: nine.add({ hours: 1 }),
+        resourceId: a,
+        start: nine,
+      })
+    );
+
+    const first = unwrap(await scheduler.findFirstSlot(day));
+
+    expect(first?.resourceId).toBe(b);
+    expect(first?.start.hour).toBe(9);
+    expect(first?.waived).toStrictEqual([]);
+  });
+
+  it("gives a tie to the Resource listed first", async () => {
+    const scheduler = createScheduler({
+      adapter: await seeded(),
+      policies: [],
+      schema,
+    });
+
+    const ab = unwrap(await scheduler.findFirstSlot(day));
+
+    const ba = unwrap(
+      await scheduler.findFirstSlot({ ...day, resourceIds: [b, a] })
+    );
+
+    expect(ab?.resourceId).toBe(a);
+    expect(ba?.resourceId).toBe(b);
+  });
+
+  it("returns null when no Resource is free", async () => {
+    const scheduler = createScheduler({
+      adapter: await seeded(),
+      policies: [],
+      schema,
+    });
+
+    // Saturday: outside both Resources' rules.
+    const saturday = {
+      ...day,
+      from: day.from.add({ hours: 120 }),
+      to: day.to.add({ hours: 120 }),
+    };
+
+    await expect(scheduler.findFirstSlot(saturday)).resolves.toStrictEqual({
+      ok: true,
+      value: null,
+    });
+  });
+
+  it("returns null for no Resources, without an Adapter call", async () => {
+    const scheduler = createScheduler({
+      adapter: refusing,
+      policies: [],
+      schema,
+    });
+
+    await expect(
+      scheduler.findFirstSlot({ ...day, resourceIds: [] })
+    ).resolves.toStrictEqual({ ok: true, value: null });
+  });
+
+  it("judges each Resource by the Policies, and returns a relaxed slot with waived", async () => {
+    /** Breaks at a slot on `a` starting 09:00 Lisbon. */
+    const aLate = definePolicy(schema, {
+      appliesTo: ["book"],
+      check: ({ resourceId, start }) =>
+        resourceId === a && start.equals(nine) ? { late: true } : null,
+      name: "aLate",
+    });
+
+    const scheduler = createScheduler({
+      adapter: await seeded(),
+      policies: [aLate],
+      schema,
+    });
+
+    const strict = unwrap(await scheduler.findFirstSlot(day));
+
+    expect(strict?.resourceId).toBe(b);
+
+    const relaxed = unwrap(
+      await scheduler.findFirstSlot({ ...day, relax: ["aLate"] })
+    );
+
+    expect(relaxed?.resourceId).toBe(a);
+    expect(relaxed?.waived).toStrictEqual([
+      { detail: { late: true }, policy: "aLate" },
+    ]);
+  });
+
+  it("with excludeBookingId, lists that Booking's own slot", async () => {
+    const scheduler = createScheduler({
+      adapter: await seeded(),
+      policies: [],
+      schema,
+    });
+
+    const booked = unwrap(
+      await scheduler.book({
+        end: nine.add({ hours: 1 }),
+        resourceId: a,
+        start: nine,
+      })
+    );
+
+    const first = unwrap(
+      await scheduler.findFirstSlot({
+        ...day,
+        excludeBookingId: booked.id,
+        resourceIds: [a],
+      })
+    );
+
+    expect(first?.start.toInstant()).toStrictEqual(nine);
+  });
+
+  it("refuses an unknown excludeBookingId with BookingNotFound", async () => {
+    const scheduler = createScheduler({
+      adapter: await seeded(),
+      policies: [],
+      schema,
+    });
+
+    const id = mintBookingId();
+
+    await expect(
+      scheduler.findFirstSlot({ ...day, excludeBookingId: id })
+    ).resolves.toStrictEqual({
+      error: { _tag: "BookingNotFound", id },
+      ok: false,
+    });
+  });
+
+  it("sums the Grid-time budget across Resources, before any Adapter call", async () => {
+    const scheduler = createScheduler({
+      adapter: refusing,
+      policies: [],
+      schema,
+    });
+
+    // 30-minute Grid, 5,000 Grid times each: two Resources reach the limit, three pass it.
+    const search = {
+      ...day,
+      interval: 30,
+      to: day.from.add({ minutes: 30 * 5000 }),
+    };
+
+    const over = await scheduler.findFirstSlot({
+      ...search,
+      resourceIds: [a, b, a],
+    });
+
+    assert(!over.ok, "expected an error");
+    assert(over.error._tag === "InvalidParams", "expected InvalidParams");
+    expect(over.error.issues).toStrictEqual([
+      {
+        message:
+          "Search covers 3 Resources × 5,000 Grid times = 15,000; the limit is 10,000. Split it into smaller ranges or fewer Resources.",
+        path: ["resourceIds"],
+      },
+    ]);
+
+    const atLimit = createScheduler({
+      adapter: await seeded(),
+      policies: [],
+      schema,
+    });
+
+    const atLimitResult = await atLimit.findFirstSlot(search);
+
+    expect(atLimitResult.ok).toBeTruthy();
+  });
+
+  it("reports a bad relax together with the search's issues, before any Adapter call", async () => {
+    const scheduler = createScheduler({
+      adapter: refusing,
+      policies: [],
+      schema,
+    });
+
+    const result = await scheduler.findFirstSlot({
+      ...day,
+      duration: 0,
+      // @ts-expect-error -- no such Policy.
+      relax: ["nope"],
+    });
+
+    assert(!result.ok, "expected an error");
+    assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+    expect(result.error.issues.map((i) => i.path)).toStrictEqual([
+      ["duration"],
+      ["relax", 0],
+    ]);
+  });
+
+  it("fails with AdapterError when one Resource's read does", async () => {
+    const inner = await seeded();
+
+    const adapter = defineAdapter<undefined, "records">((s) => {
+      const raw = inner(s);
+
+      return {
+        ...raw,
+        listRecords: async (table, q) => {
+          const rows = await raw.listRecords(table, q);
+
+          return rows.map((r) =>
+            r["resourceId"] === b ? { ...r, timezone: "Nowhere" } : r
+          );
+        },
+      };
+    });
+
+    const scheduler = createScheduler({ adapter, policies: [], schema });
+
+    const result = await scheduler.findFirstSlot(day);
+
+    assert(!result.ok, "expected an error");
+    expect(result.error._tag).toBe("AdapterError");
+  });
+});

@@ -2,15 +2,15 @@
 
 An Action is a method on the scheduler. Every one returns a `Result`: `{ ok: true, value }` or `{ ok: false, error }`, where `error._tag` says what failed. Only bugs reject the promise.
 
-| Action                        | Value                                   | Errors (`_tag`), besides `AdapterError`                                                  |
-| ----------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------- |
-| [`findSlots`](#findslots)     | `Slot[]`, zoned in `timezone`           | `InvalidParams`, `BookingNotFound`                                                       |
-| [`book`](#book)               | the `Booking`                           | `InvalidParams`, `SlotConflict`, `PolicyViolation`                                       |
-| [`reschedule`](#reschedule)   | the moved `Booking`, same id and Status | `InvalidParams`, `BookingNotFound`, `StatusMismatch`, `SlotConflict`, `PolicyViolation`  |
-| [`cancel`](#cancel)           | `{ booking, alreadyCancelled }`         | `InvalidParams`, `BookingNotFound`, `TransitionNotDeclared`, `PolicyViolation`           |
-| [`transition`](#transition)   | the `Booking`, in its new Status        | `InvalidParams`, `BookingNotFound`, `StatusMismatch`, `SlotConflict`, `PolicyViolation`  |
-| [`availability.set`](#opening-hours) | `{ rules }`                      | `InvalidParams`                                                                          |
-| [`availability.get`](#opening-hours) | the stored rules                 |                                                                                          |
+| Action                               | Value                                   | Errors (`_tag`), besides `AdapterError`                                                 |
+| ------------------------------------ | --------------------------------------- | --------------------------------------------------------------------------------------- |
+| [`findSlots`](#findslots)            | `Slot[]`, zoned in `timezone`           | `InvalidParams`, `BookingNotFound`                                                      |
+| [`book`](#book)                      | the `Booking`                           | `InvalidParams`, `SlotConflict`, `PolicyViolation`                                      |
+| [`reschedule`](#reschedule)          | the moved `Booking`, same id and Status | `InvalidParams`, `BookingNotFound`, `StatusMismatch`, `SlotConflict`, `PolicyViolation` |
+| [`cancel`](#cancel)                  | `{ booking, alreadyCancelled }`         | `InvalidParams`, `BookingNotFound`, `TransitionNotDeclared`, `PolicyViolation`          |
+| [`transition`](#transition)          | the `Booking`, in its new Status        | `InvalidParams`, `BookingNotFound`, `StatusMismatch`, `SlotConflict`, `PolicyViolation` |
+| [`availability.set`](#opening-hours) | `{ rules }`                             | `InvalidParams`                                                                         |
+| [`availability.get`](#opening-hours) | the stored rules                        |                                                                                         |
 
 - Every write Action can also fail with `Vetoed`, when you pass it an [`also`](./also.md).
 - `PolicyViolation` is in an Action's error type only when some [Policy](./policies.md) applies to it and isn't relaxed.
@@ -41,16 +41,16 @@ switch (result.error._tag) {
 }
 ```
 
-| Error                   | Means                                                        | Carries                                  |
-| ----------------------- | ------------------------------------------------------------ | ---------------------------------------- |
-| `InvalidParams`         | The call itself is wrong, such as an end before its start    | `issues`: each a `path` and a `message`  |
-| `SlotConflict`          | The time is taken                                            | `conflicts`: each a `kind`, `id`, `start`, `end` |
-| `PolicyViolation`       | One or more Policies refused                                 | `violations`: each a `policy` and `detail` |
-| `BookingNotFound`       | No Booking has this id                                       | `id`                                     |
-| `StatusMismatch`        | The Booking isn't in the Status the call needs               | `id`, and the stored `status`            |
-| `TransitionNotDeclared` | `cancel` from a Status that can't be cancelled               | `id`, `from`, `to`                       |
-| `Vetoed`                | Your `also` refused                                          | `reason`: what it returned               |
-| `AdapterError`          | The database failed                                          | `cause`: your driver's error             |
+| Error                   | Means                                                     | Carries                                          |
+| ----------------------- | --------------------------------------------------------- | ------------------------------------------------ |
+| `InvalidParams`         | The call itself is wrong, such as an end before its start | `issues`: each a `path` and a `message`          |
+| `SlotConflict`          | The time is taken                                         | `conflicts`: each a `kind`, `id`, `start`, `end` |
+| `PolicyViolation`       | One or more Policies refused                              | `violations`: each a `policy` and `detail`       |
+| `BookingNotFound`       | No Booking has this id                                    | `id`                                             |
+| `StatusMismatch`        | The Booking isn't in the Status the call needs            | `id`, and the stored `status`                    |
+| `TransitionNotDeclared` | `cancel` from a Status that can't be cancelled            | `id`, `from`, `to`                               |
+| `Vetoed`                | Your `also` refused                                       | `reason`: what it returned                       |
+| `AdapterError`          | The database failed                                       | `cause`: your driver's error                     |
 
 All but `AdapterError` are plain objects with no `message`, safe to send to a client as JSON: a `SlotConflict` carries ids and times, never Developer Fields ([ADR 010](../adr/010-action-results-and-two-forms.md)).
 
@@ -96,6 +96,20 @@ if (slots.ok) {
   ```
 
 - **For moving a Booking.** Pass `excludeBookingId` to list the times `reschedule` would accept. That Booking leaves the overlap check, and each slot is judged by `reschedule`'s Policies instead of `book`'s. An unknown id is `BookingNotFound`.
+
+## `findFirstSlot`
+
+The earliest free slot across several Resources, or `null` when none has one. It takes `findSlots`' params, with `resourceIds` in place of `resourceId`, and judges each Resource exactly as `findSlots` does (Policies, `relax`, `excludeBookingId`).
+
+```typescript
+const first = await scheduler.findFirstSlot({
+  ...search, // as findSlots', without resourceId
+  resourceIds: ["room-1", "room-2"],
+});
+// first.value: the soonest Slot, with its resourceId; a tie goes to the Resource listed first
+```
+
+The search budget is shared: `resourceIds.length` × Grid times must stay within 10,000.
 
 ## `book`
 
@@ -164,15 +178,25 @@ await scheduler.availability.set({
   resourceId: "room-1",
   rules: [
     {
-      recurrence: { frequency: "weekly", interval: 1, daysOfWeek: [1, 2, 3, 4, 5] },
-      timeWindow: { start: Temporal.PlainTime.from("09:00"), end: Temporal.PlainTime.from("13:00") },
+      recurrence: {
+        frequency: "weekly",
+        interval: 1,
+        daysOfWeek: [1, 2, 3, 4, 5],
+      },
+      timeWindow: {
+        start: Temporal.PlainTime.from("09:00"),
+        end: Temporal.PlainTime.from("13:00"),
+      },
       timezone: "Europe/Lisbon",
       exceptions: [Temporal.PlainDate.from("2030-12-25")], // closed that day
     },
     {
       // Every other Saturday, summer only.
       recurrence: { frequency: "weekly", interval: 2, daysOfWeek: [6] },
-      timeWindow: { start: Temporal.PlainTime.from("10:00"), end: Temporal.PlainTime.from("12:00") },
+      timeWindow: {
+        start: Temporal.PlainTime.from("10:00"),
+        end: Temporal.PlainTime.from("12:00"),
+      },
       timezone: "Europe/Lisbon",
       effectiveFrom: Temporal.PlainDate.from("2030-06-01"),
       effectiveTo: Temporal.PlainDate.from("2030-08-31"),
@@ -192,12 +216,13 @@ const rules = await scheduler.availability.get({ resourceId: "room-1" });
 
 Work is bounded, and going over is `InvalidParams`, never a truncated list ([ADR 019](../adr/019-bounded-work-and-a-supported-date-range.md)):
 
-| What                      | Limit                                                         |
-| ------------------------- | ------------------------------------------------------------- |
-| Dates                     | Years 0001–9999                                               |
-| One `findSlots` search    | 10,000 Grid times: its span in days × the Grid times in a day |
-| `duration`                | 31 days                                                       |
-| `availability.set`        | 100 rules, each with at most 1,000 exceptions                 |
+| What                       | Limit                                                         |
+| -------------------------- | ------------------------------------------------------------- |
+| Dates                      | Years 0001–9999                                               |
+| One `findSlots` search     | 10,000 Grid times: its span in days × the Grid times in a day |
+| One `findFirstSlot` search | 10,000 Grid times, summed across its Resources                |
+| `duration`                 | 31 days                                                       |
+| `availability.set`         | 100 rules, each with at most 1,000 exceptions                 |
 
 Page a longer search: the slots of `[a, b)` and `[b, c)` together are those of `[a, c)`.
 

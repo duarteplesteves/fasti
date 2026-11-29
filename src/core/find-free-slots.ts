@@ -236,6 +236,23 @@ function findFreeSlotsUnchecked(
 }
 
 /**
+ * How many Grid times a valid search over `[from, to)` covers, for ADR 019's budget. Internal.
+ * The Grid restarts each midnight, so it has whole Grid times a day, at least one. A DST day counts as 24 hours:
+ * an estimate, off by at most an hour's Grid times a day.
+ */
+export function gridTimeCount({
+  from,
+  interval,
+  to,
+}: Pick<FindFreeSlotsParams, "from" | "interval" | "to">): number {
+  return Math.ceil(
+    ((to.epochMilliseconds - from.epochMilliseconds) *
+      Math.ceil(1440 / interval)) /
+      DAY_MS
+  );
+}
+
+/**
  * The search params' issues: whole-minute `duration` and `interval`, an IANA `timezone`, `from < to`,
  * all within ADR 019's limits. Internal; the Framework checks these before any Adapter call.
  *
@@ -266,15 +283,9 @@ export function checkSearch({
     });
   }
 
-  // The Grid restarts each midnight, so it has whole Grid times a day, at least one. A DST day counts as 24 hours:
-  // an estimate, off by at most an hour's Grid times a day.
   const gridTimes =
     intervalIssues.length === 0 && rangeIssues.length === 0
-      ? Math.ceil(
-          ((to.epochMilliseconds - from.epochMilliseconds) *
-            Math.ceil(1440 / interval)) /
-            DAY_MS
-        )
+      ? gridTimeCount({ from, interval, to })
       : 0;
 
   return [

@@ -453,7 +453,12 @@ describe("forms", () => {
       ) => Promise<Result<readonly RuleRecord[], GetAvailabilityError>>
     >();
     expectTypeOf<keyof Plain>().toEqualTypeOf<
-      "book" | "reschedule" | "cancel" | "findSlots" | "availability"
+      | "book"
+      | "reschedule"
+      | "cancel"
+      | "findSlots"
+      | "findFirstSlot"
+      | "availability"
     >();
   });
 
@@ -481,7 +486,13 @@ describe("forms", () => {
       ) => Promise<Result<readonly App<Block<Reason>>[], ListBlocksError>>
     >();
     expectTypeOf<keyof Scheduler<S, Tx, readonly []>>().toEqualTypeOf<
-      "book" | "reschedule" | "cancel" | "findSlots" | "availability" | "blocks"
+      | "book"
+      | "reschedule"
+      | "cancel"
+      | "findSlots"
+      | "findFirstSlot"
+      | "availability"
+      | "blocks"
     >();
   });
 
@@ -509,6 +520,17 @@ describe("forms", () => {
 
     expectTypeOf<ReturnType<typeof findSlotsCall>>().toEqualTypeOf<
       Effect.Effect<readonly Slot<S>[], FindSlotsError>
+    >();
+
+    /** Never called: a first-slot search without `relax`. */
+    function findFirstSlotCall(service: Service) {
+      const { resourceId, ...rest } = search;
+
+      return service.findFirstSlot({ ...rest, resourceIds: [resourceId] });
+    }
+
+    expectTypeOf<ReturnType<typeof findFirstSlotCall>>().toEqualTypeOf<
+      Effect.Effect<Slot<S> | null, FindSlotsError>
     >();
     expectTypeOf<Single<Service["cancel"]>>().toEqualTypeOf<
       (params: CancelParams<S>) => Effect.Effect<CancelValue<S>, CancelError<S>>
@@ -816,6 +838,47 @@ describe("Policy types", () => {
     expectTypeOf<
       Err<Searches["moveRelaxed"]>
     >().toEqualTypeOf<FindSlotsError>();
+  });
+
+  /** Never called: `findFirstSlot` with and without `excludeBookingId` and `relax`. */
+  function firstCalls() {
+    const scheduler = createScheduler({
+      adapter: memoryAdapter(),
+      policies: [closed, late],
+      schema: defaultSchema,
+    });
+
+    const { resourceId, ...rest } = search;
+    const first = { ...rest, resourceIds: [resourceId] };
+    const excludeBookingId = mintBookingId();
+
+    return {
+      book: scheduler.findFirstSlot(first),
+      bookRelaxed: scheduler.findFirstSlot({ ...first, relax: ["closed"] }),
+      // @ts-expect-error -- `late` applies to reschedule, not book.
+      bookWrong: scheduler.findFirstSlot({ ...first, relax: ["late"] }),
+      moveRelaxed: scheduler.findFirstSlot({
+        ...first,
+        excludeBookingId,
+        relax: ["availability", "late"],
+      }),
+    };
+  }
+
+  type Firsts = ReturnType<typeof firstCalls>;
+
+  it("types findFirstSlot as Slot | null, relax narrowed by excludeBookingId", () => {
+    expectTypeOf<Firsts["book"]>().toEqualTypeOf<
+      Promise<Result<Slot<S> | null, FindSlotsError>>
+    >();
+    expectTypeOf<Ok<Firsts["bookRelaxed"]>>().toEqualTypeOf<Slot<
+      S,
+      Closed
+    > | null>();
+    expectTypeOf<Ok<Firsts["moveRelaxed"]>>().toEqualTypeOf<Slot<
+      S,
+      AvailabilityViolation | Late
+    > | null>();
   });
 
   it("adds waived to cancel's alreadyCancelled: false branch only", () => {

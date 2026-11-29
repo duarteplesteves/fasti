@@ -11,6 +11,11 @@ import type { CancelError, CancelParams, CancelValue } from "./cancel.js";
 import type { CreateSchedulerParams } from "./create-scheduler.js";
 import { liftAdapter } from "./effect-adapter.js";
 import type { EffectAdapter } from "./effect-adapter.js";
+import { findFirstSlot } from "./find-first-slot.js";
+import type {
+  FindFirstSlotAction,
+  FindFirstSlotParams,
+} from "./find-first-slot.js";
 import { findSlots } from "./find-slots.js";
 import type { FindSlotsAction, FindSlotsParams } from "./find-slots.js";
 import type { Form, PolicedWriteAction, WriteAction } from "./forms.js";
@@ -95,6 +100,13 @@ export type SchedulerActions<
     ViolationFor<P[number] | PluginPolicy<S>, "book">,
     ViolationFor<P[number] | PluginPolicy<S>, "reschedule">
   >;
+  /** The earliest free slot across Resources, or `null`; a tie goes to the Resource listed first. */
+  readonly findFirstSlot: FindFirstSlotAction<
+    F,
+    S,
+    ViolationFor<P[number] | PluginPolicy<S>, "book">,
+    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">
+  >;
 } & PluginActionsOf<S, Tx, F> &
   ([TransitionEdge<S>] extends [never]
     ? unknown
@@ -155,6 +167,8 @@ export function bindActions<
     book: (params: BookParams<S>) => book(ctx, params),
     cancel: (params: CancelParams<S>) => cancel(ctx, params),
     findSlots: (params: FindSlotsParams<S>) => findSlots(ctx, params),
+    findFirstSlot: (params: FindFirstSlotParams<S>) =>
+      findFirstSlot(ctx, params),
     // Always bound: on a schema with no edge, every call is InvalidParams before any Adapter call.
     transition: (params: TransitionParams<S>) => transition(ctx, params),
     reschedule: (params: RescheduleParams<S>) => reschedule(ctx, params),
