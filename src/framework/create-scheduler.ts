@@ -101,6 +101,7 @@ export function createScheduler<
     book: plain(base.book),
     cancel: plain(base.cancel),
     findSlots: plain(base.findSlots),
+    findFirstSlot: plain(base.findFirstSlot),
     reschedule: plain(base.reschedule),
     transition: plain(base.transition),
     ...Object.fromEntries(

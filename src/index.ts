@@ -119,6 +119,8 @@ export type {
 
 export type { Booking, ChangeAlso, FieldsPatch } from "./framework/booking.js";
 
+export type { FindFirstSlotParams } from "./framework/find-first-slot.js";
+
 export type {
   FindSlotsError,
   FindSlotsParams,
