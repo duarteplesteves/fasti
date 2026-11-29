@@ -188,6 +188,7 @@ The split between 2 and 3 matters most ([ADR 014](./docs/adr/014-invariants-and-
 | Set opening hours                                            | The [`availability()`](./docs/guides/actions.md#opening-hours) Plugin       |
 | Block out lunch, a vacation or a meeting                     | The [`blocks()`](./docs/guides/blocks.md) Plugin                            |
 | Refuse past or last-minute bookings                          | The prebuilt [`notice`](./docs/guides/policies.md#notice) Policy            |
+| Keep time between bookings                                   | The prebuilt [`buffer`](./docs/guides/policies.md#buffer) Policy            |
 | Enforce my own rule ("max 4 a day")                          | A [Policy](./docs/guides/policies.md)                                       |
 | Let staff break a rule on one call                           | [`relax`](./docs/guides/policies.md#relax-and-waived)                       |
 | Add requests, no-shows or check-ins                          | [Statuses and Transitions](./docs/guides/statuses.md)                       |
@@ -402,7 +403,7 @@ await scheduler.book(theEveBefore); // PolicyViolation: [{ policy: "holidayEve",
 
 | Import                              | What it holds                                                                                             |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `@fastijs/scheduler`                | `createScheduler`, `defineSchema`, `column`, `definePolicy`, `notice`, `defineHook`, `definePlugin`, `availability`, `blocks`, and the error types |
+| `@fastijs/scheduler`                | `createScheduler`, `defineSchema`, `column`, `definePolicy`, `notice`, `buffer`, `defineHook`, `definePlugin`, `availability`, `blocks`, and the error types |
 | `@fastijs/scheduler/effect`         | `Scheduler`, the Effect form of the Actions, and the native `definePlugin`                                |
 | `@fastijs/scheduler/drizzle/pg`     | `drizzleAdapter`, `bookingTable`, `recordTables`, `backstopSql`                                           |
 | `@fastijs/scheduler/drizzle/sqlite` | `drizzleAdapter`, `bookingTable`, `recordTables` (also needs `@libsql/client`)                            |
