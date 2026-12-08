@@ -151,12 +151,12 @@ const adapter = prismaAdapter(db);
      backstopStep(schema),
      ```
 
-  3. Re-emit it with `node migrations/app/<dir>/migration.ts`, then run `prisma db migrate`.
+  3. Re-emit it with `node migrations/app/<dir>/migration.ts` (or `bun migrations/app/<dir>/migration.ts`), then run `prisma db migrate`.
 
   Do this in the migration that creates the Booking table. Do it again in any later migration that touches the Booking table: renaming it, its columns or a Status, or adding, removing or flipping a blocking Status. Each of these changes the contract, so `migration plan` always writes a migration for it. The step replaces the old constraint, even under an old name, and does nothing when the constraint is already right.
 
   - Run each `migration.ts` once, right after planning. Running an old one again rebuilds its backstop from today's schema.
-  - If your schema's imports use `.js` specifiers, re-emit with `npx tsx migrations/app/<dir>/migration.ts`: plain `node` can't resolve them.
+  - If your schema's imports use `.js` specifiers, re-emit with `npx tsx migrations/app/<dir>/migration.ts`: plain `node` can't resolve them. Bun can, so `bun` works either way.
   - `prisma db update` and `db init` don't run migrations, so the databases they build have no backstop, or an old one. fasti's lock still keeps its own writes apart.
 
 ## Memory
