@@ -1,6 +1,7 @@
 import { defineConfig } from "vitest/config";
 
-const conformance = "src/**/conformance.test.ts";
+// Every test file that needs Postgres.
+const conformance = "src/**/{conformance,backstop-step}.test.ts";
 
 export default defineConfig({
   test: {
