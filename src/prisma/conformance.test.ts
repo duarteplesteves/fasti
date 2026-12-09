@@ -219,7 +219,7 @@ function at(hour: number): Temporal.Instant {
   return Temporal.Instant.from("2030-06-03T00:00:00Z").add({ hours: hour });
 }
 
-/** Add `schema`'s backstop, as a developer would through `prisma migration new`'s raw SQL. */
+/** Add `schema`'s backstop to a database with none, as `backstopStep` would. */
 async function applyBackstop(schema: AnySchema): Promise<void> {
   for (const statement of backstopSql(schema)) {
     await database.pool.query(statement);

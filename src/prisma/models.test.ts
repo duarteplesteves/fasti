@@ -1,6 +1,7 @@
 import { defineContract } from "@prisma/orm-postgres/contract-builder";
 import { describe, expect, it } from "vitest";
 
+import { defineSchema } from "../schema/define-schema.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import {
   integerIdSchema,
@@ -115,6 +116,48 @@ describe(prismaModels, () => {
         nullable: true,
       },
     });
+  });
+});
+
+/** A schema whose `held` Status blocks or not. Status column `state`: Prisma reserves `booking_status_check`. */
+function held(blocking: boolean) {
+  return defineSchema({
+    booking: { statuses: { held: { blocking } } },
+    names: { columns: { booking: { status: "state" } } },
+  });
+}
+
+/** The Booking table and the contract's storage hash. */
+function storageOf(schema: AnySchema) {
+  const { storage } = defineContract({}, (helpers) => ({
+    models: prismaModels(schema, helpers),
+  }));
+
+  return {
+    booking: storage.namespaces.public.entries.table["booking"],
+    hash: storage.storageHash,
+  };
+}
+
+describe("prismaModels Status CHECK", () => {
+  it("lists the blocking stored values, then the rest, so flipping blocking changes the contract", () => {
+    const blocking = storageOf(held(true));
+
+    expect(blocking.booking).toMatchObject({
+      checks: [
+        {
+          expression: `"state" in ('booked', 'held') or "state" in ('cancelled')`,
+        },
+      ],
+    });
+    expect(storageOf(held(false)).booking).toMatchObject({
+      checks: [
+        {
+          expression: `"state" in ('booked') or "state" in ('cancelled', 'held')`,
+        },
+      ],
+    });
+    expect(storageOf(held(false)).hash).not.toBe(blocking.hash);
   });
 });
 

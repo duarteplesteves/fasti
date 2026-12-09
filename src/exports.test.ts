@@ -105,7 +105,7 @@ const surface = [
   { module: memory, names: ["memoryAdapter"], source: "memory/index.js" },
   {
     module: prisma,
-    names: ["backstopSql", "prismaAdapter", "prismaModels"],
+    names: ["backstopSql", "backstopStep", "prismaAdapter", "prismaModels"],
     source: "prisma/index.js",
   },
   {
