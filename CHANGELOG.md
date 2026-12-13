@@ -1,5 +1,14 @@
 # @fastijs/scheduler
 
+## 0.10.0
+
+### Minor Changes
+
+- 4ebf00f: New `backstopStep(schema)` in `@fastijs/scheduler/prisma` (experimental, Prisma 8, Postgres): add it to a migration `prisma migration plan` wrote, and it creates the backstop, replaces an earlier one (even under a renamed table's old name), and skips itself when the constraint already matches the schema. The databases guide's Prisma section shows the step; it replaces pasting `backstopSql` into `prisma migration new`, which Prisma 8 doesn't support.
+  
+  **One-time migration on upgrade:** `prismaModels` now writes the Status `CHECK` as `<status> in (<blocking>) or <status> in (<the rest>)`. It allows the same values, but its expression and name change, so your next `prisma migration plan` writes a migration that drops and re-adds the Booking table's Status `CHECK`. From now on, flipping a Status's `blocking` changes the contract too, so `migration plan` writes a migration you can add `backstopStep(schema)` to. Drizzle's `bookingTable` is unchanged.
+- e656960: New `prismaSchema(schema, { references? })` in `@fastijs/scheduler/prisma` (experimental, Prisma 8, Postgres): fasti's tables as a `.prisma` file, for contracts written in Prisma's schema language. Write it to `fasti.prisma` from `prisma.config.ts` and point `contract.path` at a glob; it compiles to the same storage as `prismaModels`. Models are named `FastiBooking` and `Fasti<PluginTable>` whatever `names` says, so a rename plans as `RENAME`. `references: { model: "Staff", field: "id" }` adds the foreign key with no field on your model. The backstop is `backstopStep(schema)`, as for a TypeScript contract. The databases guide's Prisma section covers both contract sources.
+
 ## 0.9.0
 
 ### Minor Changes
