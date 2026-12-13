@@ -36,7 +36,7 @@ fasti finds free slots and writes Bookings on the app's own database, with no do
 
 **Reading and ids**
 
-- Read stored Bookings through the app's own ORM, from the tables fasti built (`bookingTable(schema)`, `recordTables(schema)`, `prismaModels`). fasti has no get or list Action for Bookings.
+- Read stored Bookings through the app's own ORM, from the tables fasti built (`bookingTable(schema)`, `recordTables(schema)`, `prismaModels` or `prismaSchema`). fasti has no get or list Action for Bookings.
 - A Booking id from outside, such as a URL param, gets branded with `as BookingId` (a type from `@fastijs/scheduler/core`). An unknown id comes back as `BookingNotFound`.
 
 **Writes of the app's own**

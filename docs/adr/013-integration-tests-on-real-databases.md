@@ -45,6 +45,7 @@ The suite does not assert that `makeAdapter` supplies at least N connections. No
 
 - **SQLite.** Each test file gets a libsql file in a fresh temp directory, set to WAL by the test helper (the developer's setup, not fasti's). drizzle-kit `1.0.0-rc.5` exports no SQLite `pushSchema`, so tables are pushed with the `drizzle-kit push` CLI. `:memory:` can't be used: it has one connection, so a read during a locked unit would fail.
 - **Prisma** runs on Postgres only. Each test file gets a fresh database, and the contract built with `prismaModels` is applied through Prisma's own `db init`, never hand-written SQL. The suite adds the backstop with `backstopSql`'s statements; `backstop-step.test.ts` tests `backstopStep`, the migration step developers use, on its own.
+- **Prisma, `.prisma` source** (2026-12-13). The Conformance Suite also runs on a database built from the `.prisma` files `prismaSchema` writes, compiled by Prisma's in-process `emit` and applied by the same `db init`; its storage hash must equal the `prismaModels` contract's.
 
 ## Amendment (2026-11-23): Nub replaces Bun as the package manager
 

@@ -33,12 +33,13 @@ import {
   uuidIdSchema,
 } from "../test-utils/conformance-schemas.js";
 import { postgresUrl } from "../test-utils/postgres.js";
-import { prismaTestDatabase } from "../test-utils/prisma.js";
+import { prismaTestDatabase, pslContract } from "../test-utils/prisma.js";
 import { unwrap } from "../test-utils/results.js";
 import { conformanceCases, runCase, testAdapter } from "../testing/index.js";
 import type { TestAdapterParams, TxProbe } from "../testing/index.js";
 import { prismaModels } from "./models.js";
 import { createPrismaAdapter, prismaAdapter } from "./prisma-adapter.js";
+import { renderPrismaSchema } from "./prisma-schema.js";
 
 const url = postgresUrl();
 
@@ -74,6 +75,35 @@ const contract = defineContract({}, (helpers) => {
     },
   };
 });
+
+/** `contract` again, compiled from `.prisma` files: the four schemas through `prismaSchema`, beside the developer's own models. */
+async function pslSource(): Promise<typeof contract> {
+  const psl = await pslContract({
+    "app.prisma": [
+      "// use prisma-8",
+      'model TestStaff {\n  id Int4 @id\n  @@map("test_staff")\n}',
+      'model TestProbe {\n  id Uuid @id\n  @@map("test_probe")\n}',
+      "",
+    ].join("\n"),
+    // One prefix per schema: their models share one contract.
+    "integer.prisma": renderPrismaSchema(
+      integerIdSchema,
+      { references: { field: "id", model: "TestStaff" } },
+      "I"
+    ),
+    "records.prisma": renderPrismaSchema(recordsSchema, {}, "R"),
+    "text.prisma": renderPrismaSchema(textIdSchema, {}, "T"),
+    "uuid.prisma": renderPrismaSchema(uuidIdSchema, {}, "U"),
+  });
+
+  expect(psl.storage.storageHash).toBe(contract.storage.storageHash);
+
+  // SAFETY: the same storage as `contract`, by the hash assert above; the Adapter reads storage only, through tx.sql.
+  return psl as typeof contract;
+}
+
+/** The two contract sources the suite runs on. */
+const sources = [{ name: "TypeScript" }, { name: ".prisma" }] as const;
 
 let database: Awaited<ReturnType<typeof prismaTestDatabase<typeof contract>>>;
 
@@ -747,145 +777,162 @@ function adapterTests(): void {
   });
 }
 
-describe.skipIf(url === undefined)("Prisma on Postgres", () => {
-  beforeAll(async () => {
-    // SAFETY: skipIf leaves this block unrun when url is undefined.
-    database = await prismaTestDatabase(url ?? "", contract);
-    await database.pool.query(
-      `insert into test_staff (id) values ${integerIdResources.map((id) => `(${id})`).join(", ")}`
-    );
-  });
-
-  afterAll(async () => {
-    await database?.drop();
-  });
-
-  describe("on a database whose default isolation is repeatable read", () => {
-    let strict: typeof database;
-
+describe.skipIf(url === undefined).each(sources)(
+  "Prisma on Postgres ($name contract)",
+  ({ name }) => {
     beforeAll(async () => {
-      const strictUrl = new URL(url ?? "");
-
-      strictUrl.searchParams.set(
-        "options",
-        "-c default_transaction_isolation=repeatable\\ read"
+      // SAFETY: skipIf leaves this block unrun when url is undefined.
+      database = await prismaTestDatabase(
+        url ?? "",
+        name === ".prisma" ? await pslSource() : contract
       );
-      strict = await prismaTestDatabase(strictUrl.toString(), contract);
+      await database.pool.query(
+        `insert into test_staff (id) values ${integerIdResources.map((id) => `(${id})`).join(", ")}`
+      );
     });
 
     afterAll(async () => {
-      await strict?.drop();
+      await database?.drop();
     });
 
-    it.each(concurrencyCases.filter((c) => runsOn(c, textIdSchema)))(
-      "$name",
-      async (c) => {
-        await expect(
-          runCase(c, {
-            // No backstop: it would mask a lock that doesn't hold.
-            groups: { backstop: false, retry: null, tx: null },
-            makeAdapter: () => prismaAdapter(strict.db),
-            reset: async () => {
-              const names = textIdSchema.names.tables;
+    // The rest of the file holds no contract source-specific behaviour: these two run on the TypeScript one only.
+    describe.runIf(name === "TypeScript")(
+      "on a database whose default isolation is repeatable read",
+      () => {
+        let strict: typeof database;
 
-              await strict.pool.query(
-                `truncate "${names.booking}", "${names.availabilityRule}", "${names.block}"`
-              );
-            },
-            resources: textIdResources,
-            schema: textIdSchema,
-          })
-        ).resolves.toBeUndefined();
+        beforeAll(async () => {
+          const strictUrl = new URL(url ?? "");
+
+          strictUrl.searchParams.set(
+            "options",
+            "-c default_transaction_isolation=repeatable\\ read"
+          );
+          strict = await prismaTestDatabase(strictUrl.toString(), contract);
+        });
+
+        afterAll(async () => {
+          await strict?.drop();
+        });
+
+        it.each(concurrencyCases.filter((c) => runsOn(c, textIdSchema)))(
+          "$name",
+          async (c) => {
+            await expect(
+              runCase(c, {
+                // No backstop: it would mask a lock that doesn't hold.
+                groups: { backstop: false, retry: null, tx: null },
+                makeAdapter: () => prismaAdapter(strict.db),
+                reset: async () => {
+                  const names = textIdSchema.names.tables;
+
+                  await strict.pool.query(
+                    `truncate "${names.booking}", "${names.availabilityRule}", "${names.block}"`
+                  );
+                },
+                resources: textIdResources,
+                schema: textIdSchema,
+              })
+            ).resolves.toBeUndefined();
+          }
+        );
       }
     );
-  });
 
-  describe("spike: renamed tables through tx.sql", () => {
-    it("inserts and selects a Booking on a table named at runtime", async () => {
-      const id = randomUUID();
+    describe.runIf(name === "TypeScript")(
+      "spike: renamed tables through tx.sql",
+      () => {
+        it("inserts and selects a Booking on a table named at runtime", async () => {
+          const id = randomUUID();
 
-      const [inserted, selected] = await database.db.transaction(async (tx) => {
-        const t = booking(tx);
+          const [inserted, selected] = await database.db.transaction(
+            async (tx) => {
+              const t = booking(tx);
 
-        return [
-          await query(
-            tx,
-            t.insert([row(id, "T_CONFIRMED")]).returning("t_booking_id")
-          ),
-          await query(
-            tx,
-            t
-              .select(
-                "t_booking_id",
-                "t_staff_id",
-                "t_starts_at",
-                "t_label_opt"
+              return [
+                await query(
+                  tx,
+                  t.insert([row(id, "T_CONFIRMED")]).returning("t_booking_id")
+                ),
+                await query(
+                  tx,
+                  t
+                    .select(
+                      "t_booking_id",
+                      "t_staff_id",
+                      "t_starts_at",
+                      "t_label_opt"
+                    )
+                    .where((f, fns) => fns.eq(ref(f, col.id), id))
+                ),
+              ];
+            }
+          );
+
+          expect(inserted).toStrictEqual([{ t_booking_id: id }]);
+          expect(selected).toHaveLength(1);
+          expect(selected[0]).toMatchObject({
+            t_booking_id: id,
+            t_label_opt: null,
+            t_staff_id: "staff-a",
+          });
+          // A Temporal.Instant, to the millisecond.
+          expect(String(selected[0]?.["t_starts_at"])).toBe(
+            "2026-03-02T10:00:00.123Z"
+          );
+        });
+
+        it("updates with compare-and-set and returning: a stale expected row changes nothing", async () => {
+          const id = randomUUID();
+
+          /** Move the Booking to `to` only while it still is `from` with no `labelOpt`. */
+          function casPlan(tx: Tx, from: string, to: string) {
+            return booking(tx)
+              .update({ t_state: to })
+              .where((f, fns) =>
+                fns.and(
+                  fns.eq(ref(f, col.id), id),
+                  fns.eq(ref(f, col.status), from),
+                  fns.eq(ref(f, col.labelOpt), null)
+                )
               )
-              .where((f, fns) => fns.eq(ref(f, col.id), id))
-          ),
-        ];
-      });
+              .returning("t_booking_id", "t_state");
+          }
 
-      expect(inserted).toStrictEqual([{ t_booking_id: id }]);
-      expect(selected).toHaveLength(1);
-      expect(selected[0]).toMatchObject({
-        t_booking_id: id,
-        t_label_opt: null,
-        t_staff_id: "staff-a",
-      });
-      // A Temporal.Instant, to the millisecond.
-      expect(String(selected[0]?.["t_starts_at"])).toBe(
-        "2026-03-02T10:00:00.123Z"
-      );
-    });
-
-    it("updates with compare-and-set and returning: a stale expected row changes nothing", async () => {
-      const id = randomUUID();
-
-      /** Move the Booking to `to` only while it still is `from` with no `labelOpt`. */
-      function casPlan(tx: Tx, from: string, to: string) {
-        return booking(tx)
-          .update({ t_state: to })
-          .where((f, fns) =>
-            fns.and(
-              fns.eq(ref(f, col.id), id),
-              fns.eq(ref(f, col.status), from),
-              fns.eq(ref(f, col.labelOpt), null)
-            )
-          )
-          .returning("t_booking_id", "t_state");
-      }
-
-      const [changed, stale] = await database.db.transaction(async (tx) => {
-        await tx.execute(
-          booking(tx)
-            .insert([row(id, "T_CONFIRMED")])
-            .build()
-        );
-
-        return [
-          await query(tx, casPlan(tx, "T_CONFIRMED", "T_VOID")),
-          await query(tx, casPlan(tx, "T_CONFIRMED", "T_VOID")),
-        ];
-      });
-
-      expect(changed).toStrictEqual([{ t_booking_id: id, t_state: "T_VOID" }]);
-      expect(stale).toStrictEqual([]);
-    });
-
-    it("rejects a Status that isn't a stored value: the CHECK is in the database", async () => {
-      await expect(
-        database.db.transaction(
-          async (tx) =>
+          const [changed, stale] = await database.db.transaction(async (tx) => {
             await tx.execute(
               booking(tx)
-                .insert([row(randomUUID(), "UNKNOWN")])
+                .insert([row(id, "T_CONFIRMED")])
                 .build()
-            )
-        )
-      ).rejects.toThrow(/check constraint/iu);
-    });
-  });
+            );
 
-  adapterTests();
-});
+            return [
+              await query(tx, casPlan(tx, "T_CONFIRMED", "T_VOID")),
+              await query(tx, casPlan(tx, "T_CONFIRMED", "T_VOID")),
+            ];
+          });
+
+          expect(changed).toStrictEqual([
+            { t_booking_id: id, t_state: "T_VOID" },
+          ]);
+          expect(stale).toStrictEqual([]);
+        });
+
+        it("rejects a Status that isn't a stored value: the CHECK is in the database", async () => {
+          await expect(
+            database.db.transaction(
+              async (tx) =>
+                await tx.execute(
+                  booking(tx)
+                    .insert([row(randomUUID(), "UNKNOWN")])
+                    .build()
+                )
+            )
+          ).rejects.toThrow(/check constraint/iu);
+        });
+      }
+    );
+
+    adapterTests();
+  }
+);

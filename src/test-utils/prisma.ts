@@ -1,9 +1,15 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import {
+  defineConfig,
+  postgres18,
+  postgresDriver,
+} from "@prisma/orm-postgres/config";
 import { createPostgresControlClient } from "@prisma/orm-postgres/control";
 import postgres from "@prisma/orm-postgres/runtime";
+import { contractFromJson } from "@prisma/orm-postgres/static";
 
 import { freshDatabase } from "./postgres.js";
 import type { FreshDatabase } from "./postgres.js";
@@ -75,4 +81,51 @@ export async function prismaTestDatabase<C extends AnyContract>(
   >;
 
   return { db: postgres({ contract, pg }), drop, pool: fresh.pool };
+}
+
+/**
+ * The contract Prisma compiles from `.prisma` files, by file name, through its in-process `emit` (no CLI, no database).
+ * Throws when Prisma refuses them.
+ */
+export async function pslContract(
+  files: Readonly<Record<string, string>>
+): Promise<AnyContract> {
+  const dir = await mkdtemp(path.join(tmpdir(), "fasti-psl-"));
+
+  try {
+    await Promise.all(
+      Object.entries(files).map(async ([name, text]) => {
+        await writeFile(path.join(dir, name), text);
+      })
+    );
+    const output = path.join(dir, "out", "contract.json");
+
+    const { contract } = defineConfig({
+      contract: {
+        path: `${dir}/*.prisma`,
+        requiredCapabilities: [...postgres18, ...postgresDriver],
+      },
+      output,
+    });
+
+    if (contract === undefined) {
+      throw new Error("pslContract: defineConfig gave no contract source");
+    }
+
+    const emitted = await createPostgresControlClient().emit({
+      contractConfig: {
+        output,
+        source: contract.source,
+        typesModule: "@prisma/orm-postgres/contract-types",
+      },
+    });
+
+    if (!emitted.ok) {
+      throw new Error("pslContract: emit failed", { cause: emitted.failure });
+    }
+
+    return contractFromJson(JSON.parse(emitted.value.contractJson));
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
 }

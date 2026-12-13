@@ -1,3 +1,4 @@
+import { definePlugin } from "../effect/index.js";
 import { availability } from "../framework/plugins/availability.js";
 import { blocks } from "../framework/plugins/blocks.js";
 import { column } from "../schema/column.js";
@@ -71,5 +72,30 @@ export const defaultParitySchema = defineSchema({
   plugins: [
     availability(),
     blocks({ fields: { note: { required: false, type: column.text() } } }),
+  ],
+});
+
+/** The nullable kinds the 0.6 twins leave out, on a Plugin table and as a Booking Developer Field: PSL parity only. */
+export const optionalKindsParitySchema = defineSchema({
+  booking: { fields: { note: { required: false, type: column.text() } } },
+  names: { columns: { booking: { status: "state" } } },
+  plugins: [
+    definePlugin({
+      actions: {},
+      name: "optionalKinds",
+      tables: {
+        optionalKind: {
+          columns: {
+            days: { required: false, type: column.dates() },
+            doc: {
+              required: false,
+              type: column.json<{ readonly a: number }>(),
+            },
+            at: { required: false, type: column.time() },
+          },
+          timed: false,
+        },
+      },
+    }),
   ],
 });

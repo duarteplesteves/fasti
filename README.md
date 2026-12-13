@@ -435,7 +435,7 @@ await scheduler.book(theEveBefore); // PolicyViolation: [{ policy: "holidayEve",
 | `@fastijs/scheduler/effect`         | `Scheduler`, the Effect form of the Actions, and the native `definePlugin`                                                                                   |
 | `@fastijs/scheduler/drizzle/pg`     | `drizzleAdapter`, `bookingTable`, `recordTables`, `backstopSql`                                                                                              |
 | `@fastijs/scheduler/drizzle/sqlite` | `drizzleAdapter`, `bookingTable`, `recordTables` (also needs `@libsql/client`)                                                                               |
-| `@fastijs/scheduler/prisma`         | `prismaAdapter`, `prismaModels`, `backstopSql`                                                                                                               |
+| `@fastijs/scheduler/prisma`         | `prismaAdapter`, `prismaModels`, `prismaSchema`, `backstopStep`, `backstopSql`                                                                               |
 | `@fastijs/scheduler/memory`         | `memoryAdapter`                                                                                                                                              |
 | `@fastijs/scheduler/adapter`        | `defineAdapter` and the Adapter contract types                                                                                                               |
 | `@fastijs/scheduler/testing`        | `testAdapter`, the Conformance Suite every Adapter must pass (needs `vitest`)                                                                                |
