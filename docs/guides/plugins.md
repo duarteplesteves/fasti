@@ -4,7 +4,7 @@ A Plugin extends fasti without forking it: a waitlist, public holidays, a calend
 
 | Part          | What it is                                                                                                                       |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| **Tables**    | Declared as data with the `column` helpers. Every Adapter stores them, and your table helpers (`recordTables`, `prismaModels`) build them. |
+| **Tables**    | Declared as data with the `column` helpers. Every Adapter stores them, and your table helpers (`recordTables`, `prismaModels`, `prismaSchema`) build them. |
 | **Actions**   | On `scheduler.<plugin>.<action>`, in both the plain and the Effect forms.                                                         |
 | **Busy time** | Ranges on a Resource that no Booking may overlap.                                                                                 |
 | **Policies**  | Rules about when a booking change is allowed, which a caller can relax by name.                                                   |

@@ -5,13 +5,12 @@ import type {
   defineContract,
 } from "@prisma/orm-postgres/contract-builder";
 
-import { sqlIdentifier, sqlLiteral } from "../schema/backstop-sql.js";
 import type { ColumnKind } from "../schema/column.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { Accepts } from "../schema/references.js";
-import { statusCodec } from "../schema/status-codec.js";
-import { physicalColumns, physicalTable, tablesOf } from "../schema/table.js";
-import type { Columns, TableDef, TableNamesOf } from "../schema/table.js";
+import type { TableNamesOf } from "../schema/table.js";
+import { prismaTables } from "./tables.js";
+import type { FastiTable } from "./tables.js";
 
 /** The helpers `defineContract`'s callback receives. */
 export type ContractHelpers = Parameters<
@@ -86,57 +85,6 @@ export interface PrismaModelsOptions<
 }
 
 /**
- * The model of one physical table; its fields are widened so every fasti table has one model type.
- *
- * @returns The model.
- */
-function tableModel(
-  { model }: ContractHelpers,
-  table: string,
-  fields: Readonly<
-    Record<string, ScalarFieldBuilder> & {
-      resourceId: ScalarFieldBuilder;
-      start?: ScalarFieldBuilder;
-      end?: ScalarFieldBuilder;
-    }
-  >,
-  checks: readonly ReturnType<typeof check>[],
-  references: TargetFieldRef | undefined
-) {
-  return model(table, { fields }).sql(({ cols, constraints }) => ({
-    checks: [...checks],
-    // The foreign key adds no index: the table's own one starts with the Resource id.
-    foreignKeys:
-      references === undefined
-        ? []
-        : [
-            constraints.foreignKey(cols.resourceId, references, {
-              index: false,
-              onDelete: "restrict",
-            }),
-          ],
-    indexes: [
-      cols.start === undefined || cols.end === undefined
-        ? constraints.index([cols.resourceId], { map: `${table}_resource_idx` })
-        : constraints.index([cols.resourceId, cols.start, cols.end], {
-            map: `${table}_resource_start_idx`,
-          }),
-    ],
-    table,
-  }));
-}
-
-/** A contract model of any fasti table. */
-type PrismaModel = ReturnType<typeof tableModel>;
-
-/** One model per fasti table, keyed by its physical table name: the Booking model, and one per Plugin table. */
-export type PrismaModels<S extends AnySchema> = Record<
-  | S["names"]["tables"]["booking"]
-  | S["names"]["tables"][TableNamesOf<S["plugins"]>],
-  PrismaModel
->;
-
-/**
  * The Prisma column type of a schema column kind. Instants are `timestamptz(3)` read as `Temporal.Instant` (I7);
  * dates are `date` strings, times `time`, JSON `jsonb`, as on Drizzle Postgres. A `dates` list is {@link column}'s.
  *
@@ -200,113 +148,87 @@ function column(helpers: ContractHelpers, kind: ColumnKind, name: string) {
 }
 
 /**
- * One field per Developer Field or Plugin table column, keyed by logical name; nullable unless required.
+ * A fasti table's fields, by logical name.
  *
- * @returns The field builders, by logical name.
+ * @returns The field builders.
  */
-function fieldColumns(
-  helpers: ContractHelpers,
-  fields: Columns,
-  names: Readonly<Partial<Record<string, string>>>
-) {
-  return Object.fromEntries(
-    Object.entries(fields).map(([name, def]) => {
-      const col = column(helpers, def.type.kind, names[name] ?? name);
+function tableFields(helpers: ContractHelpers, t: FastiTable) {
+  const id = helpers.field.column(helpers.type.Uuid()).id();
 
-      return [name, def.required ? col : col.optional()];
-    })
-  );
+  return {
+    id: (t.id.generated ? id.default(sql`gen_random_uuid()`) : id).column(
+      t.id.column
+    ),
+    ...Object.fromEntries(
+      t.columns.map((c) => {
+        const col = column(helpers, c.kind, c.column);
+
+        return [c.field, c.nullable ? col.optional() : col];
+      })
+    ),
+  };
 }
 
 /**
- * The Booking model. Status is `text` with a `CHECK` over its stored values: the blocking ones, then the rest.
- * It allows what one list would, but a flip of `blocking` changes the contract, so `prisma migration plan` writes a migration to add `backstopStep` to.
+ * The model of one fasti table; its fields are widened so every fasti table has one model type.
  *
- * @returns The Booking model.
+ * @returns The model.
  */
-function bookingModel(
-  schema: AnySchema,
+function tableModel(
   helpers: ContractHelpers,
+  t: FastiTable,
+  fields: Readonly<Record<string, ScalarFieldBuilder>>,
   references: TargetFieldRef | undefined
 ) {
-  const names = schema.names.columns.booking;
+  return helpers.model(t.table, { fields }).sql(({ cols, constraints }) => {
+    // `prismaTables` names only fields it declares: a miss is a defect in it.
+    function ref(name: string) {
+      const col = cols[name];
 
-  const table = schema.names.tables.booking;
-  const codec = statusCodec(schema);
-  const blocking = codec.blockingStored;
-  const rest = codec.allStored.filter((stored) => !blocking.includes(stored));
-  const status = sqlIdentifier(names.status);
+      if (col === undefined) {
+        throw new Error(`prismaModels: ${t.table} has no field ${name}`);
+      }
 
-  return tableModel(
-    helpers,
-    table,
-    {
-      id: helpers.field.column(helpers.type.Uuid()).id().column(names.id),
-      resourceId: column(
-        helpers,
-        schema.resource.idType.kind,
-        names.resourceId
-      ),
-      start: column(helpers, "instant", names.start),
-      end: column(helpers, "instant", names.end),
-      status: column(helpers, "text", names.status),
-      ...fieldColumns(helpers, schema.booking.fields, names),
-    },
-    [
-      check({
-        // Never an empty list: `booked` always blocks and `cancelled` never does.
-        expression: sqlText(
-          `${status} in (${blocking.map(sqlLiteral).join(", ")}) or ${status} in (${rest.map(sqlLiteral).join(", ")})`
-        ),
-        name: `${table}_status_check`,
-      }),
-    ],
-    references
-  );
+      return col;
+    }
+
+    return {
+      checks:
+        t.check === null
+          ? []
+          : [
+              check({
+                expression: sqlText(t.check.expression),
+                name: t.check.name,
+              }),
+            ],
+      // The foreign key adds no index: the table's own one starts with the Resource id.
+      foreignKeys:
+        references === undefined
+          ? []
+          : [
+              constraints.foreignKey(ref("resourceId"), references, {
+                index: false,
+                onDelete: "restrict",
+              }),
+            ],
+      indexes: [
+        constraints.index(t.index.fields.map(ref), { map: t.index.map }),
+      ],
+      table: t.table,
+    };
+  });
 }
 
-/**
- * One Plugin table, with your physical names: `id` (fasti mints it; the database default stays unless `idDefault: false`, as on 0.6's tables, R4), `resourceId`, a timed table's range, then its columns.
- *
- * @returns The Plugin table's model.
- */
-function pluginModel(
-  schema: AnySchema,
-  name: string,
-  { columns, idDefault = true, timed }: TableDef,
-  helpers: ContractHelpers,
-  references: TargetFieldRef | undefined
-) {
-  const { field, type } = helpers;
-  const names = physicalColumns(schema, name);
-  const id = field.column(type.Uuid()).id();
+/** A contract model of any fasti table. */
+type PrismaModel = ReturnType<typeof tableModel>;
 
-  return tableModel(
-    helpers,
-    physicalTable(schema, name),
-    {
-      id: (idDefault ? id.default(sql`gen_random_uuid()`) : id).column(
-        names("id")
-      ),
-      resourceId: column(
-        helpers,
-        schema.resource.idType.kind,
-        names("resourceId")
-      ),
-      ...(timed && {
-        start: column(helpers, "instant", names("start")),
-        end: column(helpers, "instant", names("end")),
-      }),
-      ...fieldColumns(
-        helpers,
-        columns,
-        Object.fromEntries(Object.keys(columns).map((c) => [c, names(c)]))
-      ),
-    },
-    [],
-    references
-  );
-}
+/** One model per fasti table, keyed by its physical table name: the Booking model, and one per Plugin table. */
+export type PrismaModels<S extends AnySchema> = Record<
+  | S["names"]["tables"]["booking"]
+  | S["names"]["tables"][TableNamesOf<S["plugins"]>],
+  PrismaModel
+>;
 
 /**
  * The fasti tables of `schema` as Prisma 8 contract models, keyed and named by your physical
@@ -327,23 +249,18 @@ export function prismaModels<
   helpers: ContractHelpers,
   options: PrismaModelsOptions<S, M, F> = {}
 ): PrismaModels<S> {
-  const { tables } = schema.names;
-
   const resourceIdTarget =
     options.references === undefined
       ? undefined
       : options.references.model.refs[options.references.field];
 
-  const models: [string, PrismaModel][] = [
-    [tables.booking, bookingModel(schema, helpers, resourceIdTarget)],
-  ];
-
-  for (const [name, def] of Object.entries(tablesOf(schema.plugins))) {
-    models.push([
-      physicalTable(schema, name),
-      pluginModel(schema, name, def, helpers, resourceIdTarget),
-    ]);
-  }
+  const models = prismaTables(schema).map(
+    (t) =>
+      [
+        t.table,
+        tableModel(helpers, t, tableFields(helpers, t), resourceIdTarget),
+      ] as const
+  );
 
   // SAFETY: the keys are S's physical table names: the Booking one, and one per Plugin table.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.

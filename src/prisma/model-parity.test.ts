@@ -5,9 +5,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   defaultParitySchema,
+  optionalKindsParitySchema,
   renamedParitySchema,
 } from "../test-utils/parity-schemas.js";
+import { pslContract } from "../test-utils/prisma.js";
 import { prismaModels } from "./models.js";
+import { renderPrismaSchema } from "./prisma-schema.js";
 
 /** 0.6's rule and Block storage tables, generated at v0.6.0 from `prismaModels`, by schema, then physical name. */
 // SAFETY: our own fixture, written from 0.6's `defineContract` storage.
@@ -66,5 +69,41 @@ describe("availability() and blocks() match 0.6 apart from indexes on Prisma (I8
         p_time_off: storageTable("p_time_off"),
       },
     }).toStrictEqual(v06.prisma);
+  });
+});
+
+describe("prismaSchema compiles to prismaModels' storage (I-parity)", () => {
+  it("gives the same storage for the default and the renamed schema, with a foreign key to the developer's model", async () => {
+    const psl = await pslContract({
+      "app.prisma":
+        '// use prisma-8\nmodel TestStaff {\n  id Int4 @id\n  @@map("test_staff")\n}\n',
+      "default.prisma": renderPrismaSchema(defaultParitySchema, {}, "D"),
+      "renamed.prisma": renderPrismaSchema(
+        renamedParitySchema,
+        { references: { field: "id", model: "TestStaff" } },
+        "R"
+      ),
+    });
+
+    // The tables first, for a readable diff; the hash then covers the rest.
+    expect(psl.storage.namespaces["public"]?.entries.table).toStrictEqual(
+      contract.storage.namespaces.public.entries.table
+    );
+    expect(psl.storage.storageHash).toBe(contract.storage.storageHash);
+  });
+
+  it("gives the same storage for nullable `dates`, `json` and `time` columns and a Booking Developer Field", async () => {
+    const ts = defineContract({}, (h) => ({
+      models: prismaModels(optionalKindsParitySchema, h),
+    }));
+
+    const psl = await pslContract({
+      "fasti.prisma": renderPrismaSchema(optionalKindsParitySchema, {}, "O"),
+    });
+
+    expect(psl.storage.namespaces["public"]?.entries.table).toStrictEqual(
+      ts.storage.namespaces.public.entries.table
+    );
+    expect(psl.storage.storageHash).toBe(ts.storage.storageHash);
   });
 });

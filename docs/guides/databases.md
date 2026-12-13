@@ -109,7 +109,11 @@ How it behaves:
 
 ## Prisma on Postgres
 
-Experimental while Prisma 8 is a release candidate. Postgres only. Spread `prismaModels` into your contract and let Prisma's tooling create the tables. It includes a model for every Plugin table.
+Experimental while Prisma 8 is a release candidate. Postgres only. fasti gives your contract a model for the Booking table and for every Plugin table, and Prisma's tooling creates the tables. How depends on what your contract is written in: TypeScript or `.prisma` files.
+
+### With a TypeScript contract
+
+Spread `prismaModels` into your contract:
 
 ```typescript
 import { defineContract } from "@prisma/orm-postgres/contract-builder";
@@ -135,29 +139,75 @@ const db = postgres({ contract, url: process.env.DATABASE_URL! });
 const adapter = prismaAdapter(db);
 ```
 
+### With a `.prisma` contract
+
+fasti's models go in a file of their own, `fasti.prisma`, which `prisma.config.ts` rewrites from your schema every time Prisma runs. Don't edit it by hand.
+
+1. Write the file from `prisma.config.ts`, and point `contract` at a glob, so Prisma reads your files and fasti's as one contract:
+
+   ```typescript
+   // prisma.config.ts
+   import "dotenv/config";
+   import { writeFileSync } from "node:fs";
+   import { defineConfig as ormConfig, postgres18, postgresDriver } from "@prisma/orm-postgres/config";
+   import { definePrismaConfig } from "prisma/config";
+   import { prismaSchema } from "@fastijs/scheduler/prisma";
+   import { schema } from "./src/schedule";
+
+   writeFileSync(
+     "./src/prisma/fasti.prisma",
+     prismaSchema(schema, { references: { model: "Staff", field: "id" } }),
+   );
+
+   export default definePrismaConfig({
+     orm: ormConfig({
+       contract: {
+         path: "./src/prisma/*.prisma",
+         requiredCapabilities: [...postgres18, ...postgresDriver],
+       },
+       db: { connection: process.env["DATABASE_URL"]! },
+     }),
+   });
+   ```
+
+   Use a glob, not a directory: Prisma doesn't read a directory. Keep `schema` in a module with no side effects, since `prisma.config.ts` imports it.
+
+2. `references` names your Resource model and its key field, as your `.prisma` files name them. fasti's models declare the foreign key (`ON DELETE RESTRICT`), so your model needs no new field. The field's type must be the Resource id's exactly: `Int4` for `column.integer()`, `String` for `column.text()`, `Uuid` for `column.uuid()`. Prisma doesn't check this. Without `references` there is no foreign key.
+
+3. Run Prisma as usual: `prisma contract emit`, then `prisma migration plan`, then add [the backstop](#the-backstop-on-prisma) before `prisma db migrate`.
+
+At runtime nothing changes: load the emitted contract and pass `prismaAdapter(db)`, as above.
+
+fasti's models are named `FastiBooking` and `Fasti<PluginTable>`, whatever you call the tables in `names`. So when you rename a table or column, add a Plugin or change a Developer Field, the next Prisma command rewrites `fasti.prisma` and `prisma migration plan` writes the migration, with renames as `RENAME`, not as a drop and an add. Commit `fasti.prisma` with your migrations.
+
+### On either contract
+
 - **The lock** is the same advisory lock as the Drizzle Postgres Adapter's, so units through either on one Resource exclude each other.
 - **Isolation and retries** are the same too: `READ COMMITTED`, and a unit that fails with a serialization failure or deadlock reruns whole, `also` included, up to 3 attempts. `tx` is Prisma's own transaction.
 - **Indexes.** The models declare the same [indexes](#indexes), under the same names: plan a migration after upgrading.
-- **The backstop.** Prisma can't express `EXCLUDE` either, and it refuses a migration that doesn't change the contract. So the backstop goes into a migration that `prisma migration plan` writes:
 
-  1. Run `prisma migration plan --name <name>` as usual.
-  2. In the `migration.ts` it wrote, import `backstopStep` and your schema, and add `backstopStep(schema)` at the end of `operations`:
+### The backstop on Prisma
 
-     ```typescript
-     import { backstopStep } from "@fastijs/scheduler/prisma";
-     import { schema } from "../../../src/schedule.ts";
+Prisma can't express `EXCLUDE` either, and it refuses a migration that doesn't change the contract. So the backstop goes into a migration that `prisma migration plan` writes. This is the same for both contract sources:
 
-     // In `operations`, after the planned steps:
-     backstopStep(schema),
-     ```
+1. Run `prisma migration plan --name <name>` as usual.
+2. In the `migration.ts` it wrote, import `backstopStep` and your schema, and add `backstopStep(schema)` at the end of `operations`:
 
-  3. Re-emit it with `node migrations/app/<dir>/migration.ts` (or `bun migrations/app/<dir>/migration.ts`), then run `prisma db migrate`.
+   ```typescript
+   import { backstopStep } from "@fastijs/scheduler/prisma";
+   import { schema } from "../../../src/schedule.ts";
 
-  Do this in the migration that creates the Booking table. Do it again in any later migration that touches the Booking table: renaming it, its columns or a Status, or adding, removing or flipping a blocking Status. Each of these changes the contract, so `migration plan` always writes a migration for it. The step replaces the old constraint, even under an old name, and does nothing when the constraint is already right.
+   // In `operations`, after the planned steps:
+   backstopStep(schema),
+   ```
 
-  - Run each `migration.ts` once, right after planning. Running an old one again rebuilds its backstop from today's schema.
-  - If your schema's imports use `.js` specifiers, re-emit with `npx tsx migrations/app/<dir>/migration.ts`: plain `node` can't resolve them. Bun can, so `bun` works either way.
-  - `prisma db update` and `db init` don't run migrations, so the databases they build have no backstop, or an old one. fasti's lock still keeps its own writes apart.
+3. Re-emit it with `node migrations/app/<dir>/migration.ts` (or `bun migrations/app/<dir>/migration.ts`), then run `prisma db migrate`.
+
+Do this in the migration that creates the Booking table. Do it again in any later migration that touches the Booking table: renaming it, its columns or a Status, or adding, removing or flipping a blocking Status. Each of these changes the contract, so `migration plan` always writes a migration for it. The step replaces the old constraint, even under an old name, and does nothing when the constraint is already right.
+
+- Run each `migration.ts` once, right after planning. Running an old one again rebuilds its backstop from today's schema.
+- If your schema's imports use `.js` specifiers, re-emit with `npx tsx migrations/app/<dir>/migration.ts`: plain `node` can't resolve them. Bun can, so `bun` works either way.
+- `prisma db update` and `db init` don't run migrations, so the databases they build have no backstop, or an old one. fasti's lock still keeps its own writes apart.
 
 ## Memory
 
