@@ -21,7 +21,7 @@ We choose option 4.
 
 - **One env var.** Tests find Postgres through `FASTI_TEST_POSTGRES_URL` and never start a database. CI sets it from the service container; locally the developer starts Postgres however they like. Unset, the Postgres projects are skipped with a visible notice locally and fail when `CI=true`.
 - **Node.** Integration tests target Node 26, matching `engines`. Bun stays the package manager.
-- **Vitest projects.** `unit` holds today's `src/**/*.test.ts`. `conformance` holds one entry per (Adapter × database) pair, each calling `testAdapter` exactly as a developer would, next to its Adapter (e.g. `src/drizzle/pg/conformance.test.ts`). `bun run test` runs `unit`, `test:integration` runs `conformance`, CI runs both.
+- **Vitest projects.** `unit` holds today's `src/**/*.test.ts`. `conformance` holds one entry per (Adapter × database) pair, each calling `testAdapter` exactly as a developer would, next to its Adapter (e.g. `src/drizzle/pg/conformance.test.ts`). It also holds `src/prisma/backstop-step.test.ts`, the one other test that needs Postgres. `bun run test` runs `unit`, `test:integration` runs `conformance`, CI runs both.
 - **One database per test file**: a fresh `CREATE DATABASE fasti_<random>` or a fresh SQLite file in a temp dir, so files run in parallel; `reset` truncates between tests.
 - **Concurrency tests** run N = 20 parallel calls in one process, with an artificial `await` between read and write inside the locked work. `makeAdapter` must supply at least N connections, and the suite asserts it. Cases: exactly one of N parallel `book()` calls succeeds, and N locked units of work on one Resource never interleave. Each repeats a few times.
 - **Negative control.** `fasti/testing` also exports its cases one by one. This repo wraps each Adapter with the lock off (`withResourceLock` becomes a plain transaction) and runs the concurrency cases against every real database as `test.fails`. A case that passes against the broken Adapter turns CI red.
@@ -44,7 +44,7 @@ The suite does not assert that `makeAdapter` supplies at least N connections. No
 ## Amendment (2026-11-19): SQLite and Prisma test databases (checkpoint 8)
 
 - **SQLite.** Each test file gets a libsql file in a fresh temp directory, set to WAL by the test helper (the developer's setup, not fasti's). drizzle-kit `1.0.0-rc.5` exports no SQLite `pushSchema`, so tables are pushed with the `drizzle-kit push` CLI. `:memory:` can't be used: it has one connection, so a read during a locked unit would fail.
-- **Prisma** runs on Postgres only. Each test file gets a fresh database, and the contract built with `prismaModels` is applied through Prisma's own `db init`, never hand-written SQL. The backstop is added as a developer would through `prisma migration new`.
+- **Prisma** runs on Postgres only. Each test file gets a fresh database, and the contract built with `prismaModels` is applied through Prisma's own `db init`, never hand-written SQL. The suite adds the backstop with `backstopSql`'s statements; `backstop-step.test.ts` tests `backstopStep`, the migration step developers use, on its own.
 
 ## Amendment (2026-11-23): Nub replaces Bun as the package manager
 

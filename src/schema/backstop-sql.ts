@@ -15,7 +15,7 @@ export function sqlLiteral(value: string): string {
  *
  * @returns `name` in double quotes, its own double quotes doubled.
  */
-function identifier(name: string): string {
+export function sqlIdentifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
@@ -31,8 +31,8 @@ export function noOverlapConstraint(schema: AnySchema): string {
 /**
  * The backstop (ADR 008): an `EXCLUDE` constraint so no two Bookings in blocking Statuses overlap on
  * one Resource, even when a write skips fasti's check. drizzle 1.0 can't express `EXCLUDE`, so add these
- * statements to a custom migration (`drizzle-kit generate --custom`); with Prisma, to the raw SQL of
- * `prisma migration new`. A clash it catches makes
+ * statements to a custom migration (`drizzle-kit generate --custom`); with Prisma 8, add `backstopStep(schema)`
+ * to a migration `prisma migration plan` wrote. A clash it catches makes
  * `insertBooking` / `updateBooking` return `conflict`.
  *
  * Correct for capacity 1 only: it forbids any overlap of blocking Bookings on a Resource.
@@ -41,7 +41,9 @@ export function noOverlapConstraint(schema: AnySchema): string {
  *
  * @returns The SQL statements, in the order to run them.
  */
-export function backstopSql(schema: AnySchema): readonly string[] {
+export function backstopSql(
+  schema: AnySchema
+): readonly [extension: string, constraint: string] {
   const columns = schema.names.columns.booking;
 
   const blocking = statusCodec(schema)
@@ -50,6 +52,6 @@ export function backstopSql(schema: AnySchema): readonly string[] {
 
   return [
     "create extension if not exists btree_gist",
-    `alter table ${identifier(schema.names.tables.booking)} add constraint ${identifier(noOverlapConstraint(schema))} exclude using gist (${identifier(columns.resourceId)} with =, tstzrange(${identifier(columns.start)}, ${identifier(columns.end)}, '[)') with &&) where (${identifier(columns.status)} in (${blocking}))`,
+    `alter table ${sqlIdentifier(schema.names.tables.booking)} add constraint ${sqlIdentifier(noOverlapConstraint(schema))} exclude using gist (${sqlIdentifier(columns.resourceId)} with =, tstzrange(${sqlIdentifier(columns.start)}, ${sqlIdentifier(columns.end)}, '[)') with &&) where (${sqlIdentifier(columns.status)} in (${blocking}))`,
   ];
 }

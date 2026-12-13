@@ -5,7 +5,7 @@ import type {
   defineContract,
 } from "@prisma/orm-postgres/contract-builder";
 
-import { sqlLiteral } from "../schema/backstop-sql.js";
+import { sqlIdentifier, sqlLiteral } from "../schema/backstop-sql.js";
 import type { ColumnKind } from "../schema/column.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { Accepts } from "../schema/references.js";
@@ -219,7 +219,8 @@ function fieldColumns(
 }
 
 /**
- * The Booking model. Status is `text` with a `CHECK` over its stored values, as on Drizzle Postgres.
+ * The Booking model. Status is `text` with a `CHECK` over its stored values: the blocking ones, then the rest.
+ * It allows what one list would, but a flip of `blocking` changes the contract, so `prisma migration plan` writes a migration to add `backstopStep` to.
  *
  * @returns The Booking model.
  */
@@ -231,8 +232,10 @@ function bookingModel(
   const names = schema.names.columns.booking;
 
   const table = schema.names.tables.booking;
-  const stored = statusCodec(schema).allStored.map(sqlLiteral).join(", ");
-  const status = `"${names.status.replaceAll('"', '""')}"`;
+  const codec = statusCodec(schema);
+  const blocking = codec.blockingStored;
+  const rest = codec.allStored.filter((stored) => !blocking.includes(stored));
+  const status = sqlIdentifier(names.status);
 
   return tableModel(
     helpers,
@@ -251,7 +254,10 @@ function bookingModel(
     },
     [
       check({
-        expression: sqlText(`${status} in (${stored})`),
+        // Never an empty list: `booked` always blocks and `cancelled` never does.
+        expression: sqlText(
+          `${status} in (${blocking.map(sqlLiteral).join(", ")}) or ${status} in (${rest.map(sqlLiteral).join(", ")})`
+        ),
         name: `${table}_status_check`,
       }),
     ],
