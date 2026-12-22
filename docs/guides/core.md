@@ -80,6 +80,19 @@ Every function except `checkRule` returns a `Result`: `{ ok: true, value }`, or 
 
 The same limits apply ([ADR 019](../adr/019-bounded-work-and-a-supported-date-range.md)), exported as constants: `MAX_GRID_TIMES` per `findFreeSlots` search, `MAX_DURATION_MINUTES`, `MAX_EXPAND_DAYS` per `expandRules` call, `MAX_RULES` and `MAX_EXCEPTIONS` per rule. Every date must fall in the years 0001–9999.
 
+## A duration per start
+
+`duration` can be a function instead, which chooses the minutes for each start on the Grid. It gets the start as a `Temporal.ZonedDateTime` in `timezone`:
+
+```typescript
+const mixed = findFreeSlots({
+  ...params,
+  duration: (start) => (start.dayOfWeek === 1 ? 60 : 30), // longer on Mondays
+});
+```
+
+It must be pure and synchronous. When the chosen length doesn't fit, that start has no slot: no shorter one is tried. A value that isn't a whole number from 1 to `MAX_DURATION_MINUTES` is one `InvalidParams` issue, naming the first such start. A throw inside it is yours, and comes straight through.
+
 ## Relaxing availability
 
 Pass `relax: ["availability"]` to also get Grid slots outside the rules. Each one is tagged in `waived`, so you can show it as "outside hours". Overlap with a blocking Booking is never relaxed ([ADR 014](../adr/014-invariants-and-relaxable-policies.md)).

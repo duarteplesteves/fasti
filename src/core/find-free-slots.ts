@@ -20,10 +20,11 @@ import type {
   CorePolicy,
   CoreViolations,
   Slot,
+  SlotDuration,
 } from "./types.js";
 import { DAY_MS, zoneClock } from "./zone-clock.js";
 
-/** A search for `duration`-minute Slots on one Resource, starting on the Grid in `[from, to)`. */
+/** A search for free Slots on one Resource, starting on the Grid in `[from, to)`. */
 export interface FindFreeSlotsParams<
   R extends readonly CorePolicy[] = readonly CorePolicy[],
   Id extends string = string,
@@ -31,7 +32,8 @@ export interface FindFreeSlotsParams<
   resourceId: string;
   rules: readonly AvailabilityRule[];
   bookings: readonly Booking<Id>[];
-  duration: number;
+  /** Slot length in whole minutes, or a pure function choosing it for each Grid start. A start whose length doesn't fit has no slot. */
+  duration: SlotDuration;
   from: Temporal.Instant;
   to: Temporal.Instant;
   /** Leave this Booking out of the overlap check, e.g. the one being rescheduled. */
@@ -42,6 +44,20 @@ export interface FindFreeSlotsParams<
   timezone: string;
   /** Policies to relax: a slot breaking only these is returned, tagged in `waived`. */
   relax?: R;
+}
+
+/** The params that say which starts a search looks at, and how long each one's slot is. */
+type GridSearch = Pick<
+  FindFreeSlotsParams,
+  "duration" | "from" | "interval" | "timezone" | "to"
+>;
+
+/** What a search looks at, before any Booking, rule or Policy. */
+interface Candidates {
+  /** One range per Grid time, in start order. Ends may go down as well as up. */
+  readonly ranges: readonly MsRange[];
+  /** Minutes. Fixed: `duration`, even with no Grid times. Chosen: the longest one, 0 with no Grid times. */
+  readonly longest: number;
 }
 
 const outsideAvailability: AvailabilityViolation = {
@@ -104,7 +120,7 @@ function byStart(a: MsRange, b: MsRange): number {
 }
 
 /**
- * A forward-only overlap check: call the result with ranges whose start and end never decrease, as the Grid's are.
+ * A forward-only overlap check: call the result with ranges whose start never decreases, as the Grid's don't. Ends may go either way.
  * Each Booking is visited once across all calls, not once per call.
  *
  * @returns Whether a range overlaps a blocking Booking other than `excludeBookingId`.
@@ -122,27 +138,27 @@ function blockedSweep<Id extends string>(
     .toSorted(byStart);
 
   let next = 0;
-  // The latest end among the Bookings that start before the current range ends.
+  // The latest end among the Bookings that start at or before the current range starts.
   let reach = Number.NEGATIVE_INFINITY;
 
   return ({ endMs, startMs }) => {
-    for (; next < sorted.length; next += 1) {
-      const booking = sorted[next];
+    let booking = sorted[next];
 
-      if (booking === undefined || booking.startMs >= endMs) {
-        break;
-      }
-
+    while (booking !== undefined && booking.startMs <= startMs) {
       reach = Math.max(reach, booking.endMs);
+      next += 1;
+      booking = sorted[next];
     }
 
-    // Half-open: a Booking that starts before `endMs` overlaps iff it ends after `startMs`.
-    return startMs < reach;
+    // Half-open: an earlier Booking overlaps iff it ends after `startMs`, and a later one iff it starts before `endMs`.
+    return (
+      startMs < reach || (booking !== undefined && booking.startMs < endMs)
+    );
   };
 }
 
 /**
- * A forward-only `windowFit`: call the result with ranges whose start and end never decrease.
+ * A forward-only `windowFit`: call the result with ranges whose start never decreases. Ends may go either way.
  * Each window is visited once across all calls.
  *
  * @returns Whether a range fits fully inside one of `windows`.
@@ -170,64 +186,53 @@ function fitsSweep(windows: readonly MsRange[]): (range: MsRange) => boolean {
 }
 
 /**
- * The Grid times in `[from, to)` whose range overlaps no blocking Booking except `excludeBookingId`: the search before any Policy. Internal; not exported from the Core's entry.
+ * The ranges no blocking Booking except `excludeBookingId` overlaps: the search before any Policy. Internal; not exported from the Core's entry.
  *
- * @returns The free Grid times' ranges in start order. They aren't zoned yet, as most Grid times never become a Slot.
+ * @returns The free ranges in order. They aren't zoned yet, as most Grid times never become a Slot.
  */
-export function freeGridSlots({
-  bookings,
-  duration,
-  excludeBookingId,
-  from,
-  interval,
-  timezone,
-  to,
-}: Pick<
-  FindFreeSlotsParams,
-  | "bookings"
-  | "duration"
-  | "excludeBookingId"
-  | "from"
-  | "interval"
-  | "timezone"
-  | "to"
->): MsRange[] {
-  const slots: MsRange[] = [];
-  const durationMs = duration * 60_000;
+export function freeRanges<Id extends string>(
+  ranges: readonly MsRange[],
+  bookings: readonly Booking<Id>[],
+  excludeBookingId?: Id
+): MsRange[] {
   const blocked = blockedSweep(bookings, excludeBookingId);
 
-  for (const startMs of gridStarts(from, to, interval, timezone)) {
-    const slot = { endMs: startMs + durationMs, startMs };
+  return ranges.filter((range) => !blocked(range));
+}
 
-    if (!blocked(slot)) {
-      slots.push(slot);
-    }
-  }
-
-  return slots;
+function zoned(ms: number, timezone: string): Temporal.ZonedDateTime {
+  return Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(
+    timezone
+  );
 }
 
 function findFreeSlotsUnchecked(
-  params: FindFreeSlotsParams
+  params: FindFreeSlotsParams,
+  ranges: readonly MsRange[]
 ): Slot<AvailabilityViolation>[] {
-  const { from, relax, resourceId, rules, timezone, to } = params;
+  const {
+    bookings,
+    excludeBookingId,
+    from,
+    relax,
+    resourceId,
+    rules,
+    timezone,
+    to,
+  } = params;
 
   const relaxAvailability = relax?.includes("availability") ?? false;
   const fits = fitsSweep(availableWindows(rules, { end: to, start: from }));
 
-  return freeGridSlots(params).flatMap((slot) => {
-    const available = fits(slot);
+  return freeRanges(ranges, bookings, excludeBookingId).flatMap((range) => {
+    const available = fits(range);
 
     return available || relaxAvailability
       ? [
           {
-            end: Temporal.Instant.fromEpochMilliseconds(
-              slot.endMs
-            ).toZonedDateTimeISO(timezone),
+            end: zoned(range.endMs, timezone),
             resourceId,
-            start: Temporal.Instant.fromEpochMilliseconds(
-              slot.startMs
-            ).toZonedDateTimeISO(timezone),
+            start: zoned(range.startMs, timezone),
             waived: available ? [] : [outsideAvailability],
           },
         ]
@@ -252,9 +257,35 @@ export function gridTimeCount({
   );
 }
 
+/** Whether the caller chooses each start's duration, rather than fixing one. */
+function isChosen(
+  duration: SlotDuration
+): duration is Exclude<SlotDuration, number> {
+  return typeof duration === "function";
+}
+
+/**
+ * A whole number of minutes from 1 to ADR 019's limit.
+ *
+ * @returns One issue at `["duration"]` when `minutes` isn't, else none.
+ */
+function checkDuration(minutes: number): CheckIssue[] {
+  const issues = checkPositiveInteger(minutes, ["duration"]);
+
+  return issues.length === 0 && minutes > MAX_DURATION_MINUTES
+    ? [
+        {
+          message: `duration is ${minutes} minutes; the limit is ${MAX_DURATION_MINUTES} (31 days).`,
+          path: ["duration"],
+        },
+      ]
+    : issues;
+}
+
 /**
  * The search params' issues: whole-minute `duration` and `interval`, an IANA `timezone`, `from < to`,
- * all within ADR 019's limits. Internal; the Framework checks these before any Adapter call.
+ * all within ADR 019's limits. A `duration` function is never called here: `searchCandidates` checks what it returns.
+ * Internal; the Framework checks these before any Adapter call.
  *
  * @returns The issues, empty when the search is valid.
  */
@@ -264,11 +295,7 @@ export function checkSearch({
   interval,
   timezone,
   to,
-}: Pick<
-  FindFreeSlotsParams,
-  "duration" | "from" | "interval" | "timezone" | "to"
->): CheckIssue[] {
-  const durationIssues = checkPositiveInteger(duration, ["duration"]);
+}: GridSearch): CheckIssue[] {
   const intervalIssues = checkPositiveInteger(interval, ["interval"]);
 
   const rangeIssues = [
@@ -289,15 +316,7 @@ export function checkSearch({
       : 0;
 
   return [
-    ...durationIssues,
-    ...(durationIssues.length === 0 && duration > MAX_DURATION_MINUTES
-      ? [
-          {
-            message: `duration is ${duration} minutes; the limit is ${MAX_DURATION_MINUTES} (31 days).`,
-            path: ["duration"],
-          },
-        ]
-      : []),
+    ...(isChosen(duration) ? [] : checkDuration(duration)),
     ...intervalIssues,
     ...checkTimeZone(timezone, ["timezone"]),
     ...rangeIssues,
@@ -313,6 +332,49 @@ export function checkSearch({
 }
 
 /**
+ * Checks a search, then lists its Grid times, each with its duration: every one is chosen here, before any read. Internal.
+ *
+ * @returns The candidates, or `InvalidParams`: `checkSearch`'s issues, or one for the first start given a bad duration.
+ */
+export function searchCandidates(
+  search: GridSearch
+): Result<Candidates, InvalidParams> {
+  const { duration, from, interval, timezone, to } = search;
+  const issues = checkSearch(search);
+  const ranges: MsRange[] = [];
+  let longest = isChosen(duration) ? 0 : duration;
+
+  if (issues.length === 0) {
+    for (const startMs of gridStarts(from, to, interval, timezone)) {
+      // A fixed duration is every start's.
+      let minutes = longest;
+
+      if (isChosen(duration)) {
+        const start = zoned(startMs, timezone);
+        minutes = duration(start);
+
+        const [issue] = checkDuration(minutes);
+
+        if (issue !== undefined) {
+          issues.push({
+            message: `At ${start.toString()}: ${issue.message}`,
+            path: issue.path,
+          });
+
+          break;
+        }
+
+        longest = Math.max(longest, minutes);
+      }
+
+      ranges.push({ endMs: startMs + minutes * 60_000, startMs });
+    }
+  }
+
+  return checked(issues, () => ({ longest, ranges }));
+}
+
+/**
  * The Grid starts whose slot overlaps no blocking Booking and fits availability.
  * With `relax: ["availability"]`, slots outside it are kept and marked `waived`.
  *
@@ -324,25 +386,20 @@ export function findFreeSlots<
 >(
   params: FindFreeSlotsParams<R, Id>
 ): Result<Slot<CoreViolations[R[number]]>[], InvalidParams> {
-  const {
-    bookings,
-    duration,
-    from,
-    interval,
-    resourceId,
-    rules,
-    timezone,
-    to,
-  } = params;
+  const candidates = searchCandidates(params);
 
   const issues = [
-    ...checkSearch({ duration, from, interval, timezone, to }),
-    ...checkResourceInputs({ bookings, resourceId, rules }),
+    ...(candidates.ok ? [] : candidates.error.issues),
+    ...checkResourceInputs(params),
   ];
 
   // SAFETY: an availability violation is only added when R contains "availability".
   return checked(
     issues,
-    () => findFreeSlotsUnchecked(params) as Slot<CoreViolations[R[number]]>[]
+    () =>
+      findFreeSlotsUnchecked(
+        params,
+        candidates.ok ? candidates.value.ranges : []
+      ) as Slot<CoreViolations[R[number]]>[]
   );
 }

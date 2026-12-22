@@ -2,7 +2,11 @@ import { describe, expect, test } from "vitest";
 
 import { availableWindows } from "../src/core/availability.js";
 import { checkResourceInputs } from "../src/core/checks.js";
-import { findFreeSlots, freeGridSlots } from "../src/core/find-free-slots.js";
+import {
+  findFreeSlots,
+  freeRanges,
+  searchCandidates,
+} from "../src/core/find-free-slots.js";
 import { unwrap } from "../src/test-utils/results.js";
 import { scenarios } from "./scenarios.js";
 
@@ -22,7 +26,10 @@ describe("findFreeSlots", () => {
         });
       }),
       bench("grid + sweep", () => {
-        freeGridSlots(search);
+        freeRanges(unwrap(searchCandidates(search)).ranges, search.bookings);
+      }),
+      bench("findFreeSlots, duration per start", () => {
+        findFreeSlots({ ...search, duration: () => search.duration });
       }),
       bench("checks", () => {
         checkResourceInputs(search);

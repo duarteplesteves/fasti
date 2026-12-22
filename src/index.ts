@@ -186,4 +186,4 @@ export type {
 
 export type { InvalidParams, Issue, Result } from "./core/result.js";
 
-export type { BlockId } from "./core/types.js";
+export type { BlockId, SlotDuration } from "./core/types.js";

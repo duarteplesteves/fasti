@@ -1,10 +1,12 @@
 import { setImmediate } from "node:timers/promises";
 
+import { Cause, Effect, Exit } from "effect";
 import { assert, describe, expect, expectTypeOf, it } from "vitest";
 
 import { defineAdapter } from "../adapter/index.js";
 import type { ResourceIdOf } from "../adapter/records.js";
-import { createScheduler, definePolicy } from "../index.js";
+import { Scheduler as EffectScheduler } from "../effect/index.js";
+import { buffer, createScheduler, definePolicy } from "../index.js";
 import type {
   AdapterError,
   BookingNotFound,
@@ -595,4 +597,333 @@ describe("findSlots reads", () => {
       expect(result.error).toMatchObject({ _tag: "AdapterError", cause: boom });
     }
   );
+});
+
+class DurationScheduler extends EffectScheduler<
+  DurationScheduler,
+  typeof schema,
+  undefined
+>()("test/DurationScheduler") {}
+
+/** `time` in Lisbon on Monday 3 June 2030. */
+function at(time: string) {
+  return Temporal.PlainDateTime.from(`2030-06-03T${time}`)
+    .toZonedDateTime("Europe/Lisbon")
+    .toInstant();
+}
+
+/** 60 minutes on the hour, 30 on the half hour. */
+function longThenShort(start: Temporal.ZonedDateTime) {
+  return start.minute === 0 ? 60 : 30;
+}
+
+/** Each slot as "start–end" in Lisbon. */
+function times(slots: readonly Slot<typeof schema, unknown>[]) {
+  return slots.map(({ end, start }) =>
+    [start, end]
+      .map((t) => t.toPlainTime().toString({ smallestUnit: "minute" }))
+      .join("–")
+  );
+}
+
+describe("findSlots with a duration per start", () => {
+  /** Monday 3 June 2030, starts 09:00 and 09:30 Lisbon. */
+  const morning = {
+    from: at("09:00"),
+    interval: 30,
+    resourceId: room,
+    timezone: "Europe/Lisbon",
+    to: at("10:00"),
+  };
+
+  /** A memory Adapter with `weekdays` and one Booking, `start` to `end` in Lisbon. */
+  async function bookedAt(start: string, end: string) {
+    const adapter = await seeded();
+
+    const booking = unwrap(
+      await createScheduler({ adapter, schema }).book({
+        end: at(end),
+        resourceId: room,
+        start: at(start),
+      })
+    );
+
+    return { adapter, booking };
+  }
+
+  /** An Adapter whose every verb fails the test. */
+  const refusing = defineAdapter<undefined, "records">(() => ({
+    getRecord: refuse,
+    getBooking: refuse,
+    listRecords: refuse,
+    listBookings: refuse,
+    withResourceLock: refuse,
+  }));
+
+  it("hides the last start behind a Booking after `to` only when its chosen length reaches it", async () => {
+    const { adapter } = await bookedAt("10:00", "11:00");
+    const scheduler = createScheduler({ adapter, schema });
+
+    expect(
+      times(
+        unwrap(
+          await scheduler.findSlots({ ...morning, duration: longThenShort })
+        )
+      )
+    ).toStrictEqual(["09:00–10:00", "09:30–10:00"]);
+    expect(
+      times(
+        unwrap(await scheduler.findSlots({ ...morning, duration: () => 60 }))
+      )
+    ).toStrictEqual(["09:00–10:00"]);
+  });
+
+  it("runs load once, over [from, to + the longest chosen duration)", async () => {
+    const loads: unknown[] = [];
+
+    const counted = definePolicy(schema, {
+      appliesTo: ["book"],
+      check: () => null,
+      load: ({ from: f, to }) => {
+        loads.push({ from: f, to });
+      },
+      name: "counted",
+    });
+
+    const scheduler = createScheduler({
+      adapter: await seeded(),
+      policies: [counted],
+      schema,
+    });
+
+    unwrap(
+      await scheduler.findSlots({
+        ...morning,
+        duration: (start) => (start.minute === 0 ? 90 : 30),
+      })
+    );
+
+    expect(loads).toStrictEqual([{ from: at("09:00"), to: at("11:30") }]);
+  });
+
+  it("reads as often as a fixed search", async () => {
+    const { adapter, reads } = counting();
+
+    unwrap(
+      await createScheduler({ adapter, schema }).findSlots({
+        ...morning,
+        duration: longThenShort,
+      })
+    );
+
+    expect(reads).toStrictEqual({ atOnce: 3, inFlight: 0, total: 3 });
+  });
+
+  it("finds nothing, without calling the function, when no Grid time is in range", async () => {
+    const scheduler = createScheduler({ adapter: await seeded(), schema });
+
+    await expect(
+      scheduler.findSlots({
+        ...morning,
+        duration: () => {
+          throw new Error("must not be called");
+        },
+        from: at("09:05"),
+        to: at("09:10"),
+      })
+    ).resolves.toStrictEqual({ ok: true, value: [] });
+  });
+
+  it("reports a bad choice together with a bad relax, before any Adapter call", async () => {
+    const result = await createScheduler({
+      adapter: refusing,
+      schema,
+    }).findSlots({
+      ...morning,
+      duration: () => 0,
+      // @ts-expect-error -- a plain-JS caller gets past relax's type.
+      relax: "nope",
+    });
+
+    assert(!result.ok, "expected an error");
+    assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+    expect(result.error.issues.map((i) => i.path)).toStrictEqual([
+      ["duration"],
+      ["relax"],
+    ]);
+  });
+
+  it("judges Policies on the chosen end", async () => {
+    // 15 minutes before the Booking: 10:00 may run to 10:45, not to 11:00.
+    const { adapter } = await bookedAt("11:00", "12:00");
+
+    const scheduler = createScheduler({
+      adapter,
+      policies: [buffer(schema, { appliesTo: ["book"], minimum: 15 })],
+      schema,
+    });
+
+    async function startingAt(time: string, duration: number) {
+      return unwrap(
+        await scheduler.findSlots({
+          ...morning,
+          duration: () => duration,
+          from: at(time),
+          relax: ["availability", "buffer"],
+          to: at(time).add({ minutes: 1 }),
+        })
+      ).flatMap((s) => s.waived.map((w) => w.policy));
+    }
+
+    await expect(startingAt("10:00", 45)).resolves.toStrictEqual([]);
+    await expect(startingAt("10:00", 60)).resolves.toStrictEqual(["buffer"]);
+    await expect(startingAt("16:30", 30)).resolves.toStrictEqual([]);
+    await expect(startingAt("16:30", 45)).resolves.toStrictEqual([
+      "availability",
+    ]);
+  });
+
+  it("with excludeBookingId, judges reschedule's Policies on the chosen end", async () => {
+    const { adapter, booking } = await bookedAt("09:00", "09:30");
+
+    const sameLength = definePolicy(schema, {
+      appliesTo: ["reschedule"],
+      check: ({ end, previous, start }) =>
+        start.until(end).total("minutes") ===
+        previous.start.until(previous.end).total("minutes")
+          ? null
+          : { resized: true },
+      name: "sameLength",
+    });
+
+    const slots = unwrap(
+      await createScheduler({
+        adapter,
+        policies: [sameLength],
+        schema,
+      }).findSlots({
+        ...morning,
+        duration: longThenShort,
+        excludeBookingId: booking.id,
+        relax: ["sameLength"],
+      })
+    );
+
+    expect(times(slots)).toStrictEqual(["09:00–10:00", "09:30–10:00"]);
+    expect(slots.map((s) => s.waived.map((w) => w.policy))).toStrictEqual([
+      ["sameLength"],
+      [],
+    ]);
+  });
+
+  it("lists only slots book accepts with the same relax, and hides a start book refuses", async () => {
+    const search = {
+      ...morning,
+      from: at("08:00"),
+      relax: ["availability"],
+      to: at("12:00"),
+    } as const;
+
+    const { adapter } = await bookedAt("10:00", "11:00");
+
+    const slots = unwrap(
+      await createScheduler({ adapter, schema }).findSlots({
+        ...search,
+        duration: (start) => (start.hour === 9 ? 60 : 30),
+      })
+    );
+
+    expect(times(slots)).toStrictEqual([
+      "08:00–08:30",
+      "08:30–09:00",
+      "09:00–10:00",
+      "11:00–11:30",
+      "11:30–12:00",
+    ]);
+
+    /** Books on a fresh copy of the data, so slots that overlap each other don't matter. */
+    async function bookFresh(start: Temporal.Instant, end: Temporal.Instant) {
+      const fresh = await bookedAt("10:00", "11:00");
+
+      return await createScheduler({ adapter: fresh.adapter, schema }).book({
+        end,
+        relax: search.relax,
+        resourceId: room,
+        start,
+      });
+    }
+
+    for (const { end, start } of slots) {
+      const booked = await bookFresh(start.toInstant(), end.toInstant());
+
+      expect(booked.ok).toBeTruthy();
+    }
+
+    // 09:30 was hidden for 60 minutes.
+    await expect(bookFresh(at("09:30"), at("10:30"))).resolves.toMatchObject({
+      error: { _tag: "SlotConflict" },
+      ok: false,
+    });
+  });
+
+  it("treats a throw in the function as a defect: the plain form rejects, the Effect form dies", async () => {
+    const boom = new Error("boom");
+
+    const search = {
+      ...morning,
+      duration: () => {
+        throw boom;
+      },
+    };
+
+    await expect(
+      createScheduler({ adapter: refusing, schema }).findSlots(search)
+    ).rejects.toBe(boom);
+
+    const exit = await Effect.runPromiseExit(
+      Effect.flatMap(DurationScheduler, (scheduler) =>
+        scheduler.findSlots(search)
+      ).pipe(
+        Effect.provide(DurationScheduler.layer({ adapter: refusing, schema }))
+      )
+    );
+
+    assert(Exit.isFailure(exit), "expected a failure");
+    expect(Cause.hasDies(exit.cause)).toBeTruthy();
+    expect(Cause.squash(exit.cause)).toBe(boom);
+  });
+
+  it("types start as a ZonedDateTime, with and without excludeBookingId, and refuses an async function", () => {
+    const scheduler = createScheduler({ adapter: refusing, schema });
+
+    /** Never called: only its types are checked. */
+    async function calls() {
+      await scheduler.findSlots({
+        ...morning,
+        duration: (start) => {
+          expectTypeOf(start).toEqualTypeOf<Temporal.ZonedDateTime>();
+
+          return 30;
+        },
+      });
+
+      await scheduler.findSlots({
+        ...morning,
+        duration: (start) => {
+          expectTypeOf(start).toEqualTypeOf<Temporal.ZonedDateTime>();
+
+          return 30;
+        },
+        excludeBookingId: mintBookingId(),
+      });
+
+      await scheduler.findSlots({
+        ...morning,
+        // @ts-expect-error -- every duration is chosen before any read.
+        duration: async () => await Promise.resolve(30),
+      });
+    }
+
+    expectTypeOf(calls).returns.resolves.toBeVoid();
+  });
 });

@@ -46,7 +46,7 @@ Developers building scheduling tools (appointments, reservations, bookings) curr
 | **Busy time** | Ranges on one Resource that a Plugin reports as taken ("something's already there"), tagged with a `kind`. | Joins blocking Bookings in the overlap Invariant and `findSlots`; a `SlotConflict` names its `kind`. Never relaxable, unlike a Policy ("you're not supposed to then"). May overlap other busy time. Computed by a function over a range, so it needn't be stored rows. The Plugin writing it must refuse to cover a Booking itself, through `conflicts`. Blocks are busy time. _Avoid_: unavailability, blocked time. |
 | **Capacity** | The number of simultaneous bookings a Resource can host. | **v0.1 constraint: capacity is always 1.** Multi-booking resources (classes, group events) are out of scope for the core engine. |
 | **Blocking** | Whether a booking prevents another booking from occupying the same slot. | Determined by `isBlocking: boolean` on the Booking primitive. Required, with no default (ADR 004). The engine ignores `status` for conflict detection. |
-| **Grid / Interval** | The candidate slot starts of a query: local midnight in the query's required `timezone` plus whole steps of the required `interval` (minutes), each day. | One Grid per query, whatever rules made the slots (ADR 014). Independent of `duration` (e.g., a 15-minute grid for 30-minute bookings). A rule starting off the Grid (09:10 on a 15-minute grid) gets its first slot at the next Grid time (09:15). |
+| **Grid / Interval** | The candidate slot starts of a query: local midnight in the query's required `timezone` plus whole steps of the required `interval` (minutes), each day. | One Grid per query, whatever rules made the slots (ADR 014). Independent of `duration`, which may differ per start (e.g., a 15-minute grid for 30-minute bookings). A rule starting off the Grid (09:10 on a 15-minute grid) gets its first slot at the next Grid time (09:15). |
 | **Recurrence Expansion** | The process of converting an abstract AvailabilityRule into concrete, calendar-specific time windows. | Performed by `expandRules()` and exposed as a standalone utility. v0.1 query functions accept abstract `AvailabilityRule[]` only — pre-expanded input is not a supported entry point. |
 | **ExpandedWindow** | One concrete application of one `AvailabilityRule` on one calendar date in that rule's timezone. Carries `resourceId`, zoned `start`, and zoned `end`. | Output of `expandRules()`. Not accepted as input to query functions in v0.1. See "Expansion Semantics" below for properties. |
 
@@ -103,7 +103,7 @@ Properties of the output:
 
 1. **A slot is free iff:**
    - Its start is a Grid time and falls in the queried `[from, to)`.
-   - Its entire duration (start to start + `duration`, by instant) fits within one expanded AvailabilityRule window for the Resource, in any rule timezone.
+   - Its entire duration (start to start + the `duration` chosen for that start, by instant; one fixed `duration` chooses the same for all) fits within one expanded AvailabilityRule window for the Resource, in any rule timezone.
    - It does not overlap with any Booking where `isBlocking === true`, other than the one named by `excludeBookingId`.
    - It does not overlap with any busy time on the Resource (Blocks, and any other Plugin's).
 

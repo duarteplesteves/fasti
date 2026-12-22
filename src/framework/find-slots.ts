@@ -2,10 +2,10 @@ import { Clock, Effect } from "effect";
 
 import type { ResourceIdOf } from "../adapter/records.js";
 import { checkBookings } from "../core/checks.js";
-import { checkSearch, freeGridSlots } from "../core/find-free-slots.js";
+import { freeRanges, searchCandidates } from "../core/find-free-slots.js";
 import { checked } from "../core/result.js";
 import type { InvalidParams } from "../core/result.js";
-import type { BookingId } from "../core/types.js";
+import type { BookingId, SlotDuration } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { floorMs } from "./booking.js";
 import { AdapterError } from "./errors.js";
@@ -17,7 +17,7 @@ import type { UnparsedRelax } from "./policy-pass.js";
 import type { RelaxedNames, Violation } from "./policy.js";
 import type { ActionContext } from "./scheduler-service.js";
 
-/** Params of `findSlots`: free `duration`-minute slots on one Resource, starting in `[from, to)`. */
+/** Params of `findSlots`: free slots on one Resource, starting in `[from, to)`. */
 export interface FindSlotsParams<S extends AnySchema> {
   /** The Resource to search, typed by the schema's `idType`. */
   readonly resourceId: ResourceIdOf<S>;
@@ -25,8 +25,11 @@ export interface FindSlotsParams<S extends AnySchema> {
   readonly from: Temporal.Instant;
   /** Exclusive end of the range slots may start in; a slot's end may pass it. */
   readonly to: Temporal.Instant;
-  /** Slot length in whole minutes. */
-  readonly duration: number;
+  /**
+   * Slot length in whole minutes, or a function choosing it for each Grid start, zoned in `timezone`.
+   * It must be pure: it runs before any read. A start whose length doesn't fit has no slot; no shorter one is tried.
+   */
+  readonly duration: SlotDuration;
   /** Grid step in whole minutes, counted from local midnight in `timezone`. */
   readonly interval: number;
   /** IANA timezone that anchors the grid; slots are zoned in it. */
@@ -79,7 +82,8 @@ export interface FindSlotsAction<
 
 /**
  * Free slots on a Resource: the Grid slots no blocking Booking or Block overlaps, judged by the same Policies as `book`, or `reschedule` with `excludeBookingId` (Invariant 5 of ADR 014's spec).
- * A slot breaking an unrelaxed Policy is hidden. Unlocked reads; each `load` runs once, over `[from, to + duration)`.
+ * A slot breaking an unrelaxed Policy is hidden. Unlocked reads; each `load` runs once, over `[from, to + duration)`, with the longest `duration` chosen.
+ * Every `duration` is chosen before any read; a throw in the function is a defect.
  *
  * @returns An Effect of the visible Slots in start order, each with its waived Violations; it fails with `InvalidParams`, `BookingNotFound` (for an unknown `excludeBookingId`) or `AdapterError`.
  */
@@ -100,22 +104,32 @@ export function findSlots<S extends AnySchema, Tx>(
   const policies = applicable(ctx, target);
   const relaxed = parseRelax(policies, target, params);
 
-  // Checked before any Adapter call (Invariant 5). `to` is before year 10000 and `duration` at most 31 days (ADR 019), so `to.add(duration)` below can't throw.
-  const valid = checked(
-    [
-      ...checkSearch({ duration, from, interval, timezone, to }),
-      ...(relaxed.ok ? [] : relaxed.error.issues),
-    ],
-    () => (relaxed.ok ? relaxed.value : undefined)
-  );
-
-  if (!valid.ok) {
-    return Effect.fail(valid.error);
-  }
-
-  const relax = valid.value;
-
   return Effect.gen(function* findSlotsRun() {
+    const candidates = searchCandidates({
+      duration,
+      from,
+      interval,
+      timezone,
+      to,
+    });
+
+    // Checked before any Adapter call (Invariant 5), and inside the Effect, so a throw in `duration` is a defect in both forms.
+    if (!candidates.ok) {
+      return yield* Effect.fail<InvalidParams>({
+        _tag: "InvalidParams",
+        issues: [
+          ...candidates.error.issues,
+          ...(relaxed.ok ? [] : relaxed.error.issues),
+        ],
+      });
+    }
+
+    if (!relaxed.ok) {
+      return yield* Effect.fail(relaxed.error);
+    }
+
+    const { longest, ranges } = candidates.value;
+
     const previous =
       excludeBookingId === undefined
         ? null
@@ -132,8 +146,8 @@ export function findSlots<S extends AnySchema, Tx>(
       yield* Clock.currentTimeMillis
     );
 
-    // A slot starting before `to` can run to `to + duration`.
-    const range = { from, to: to.add({ minutes: duration }) };
+    // A slot starting before `to` can run to `to + longest`. `to` is before year 10000 and `longest` at most 31 days (ADR 019), so this can't throw.
+    const range = { from, to: to.add({ minutes: longest }) };
 
     // Unlocked, so the reads needn't share a connection: they run at once, each Policy's `load` still in turn.
     const [{ bookings }, loaded] = yield* Effect.all(
@@ -153,22 +167,15 @@ export function findSlots<S extends AnySchema, Tx>(
     );
 
     // Stored data the Core finds invalid is the Adapter's (Invariant 6).
-    const grid = checked(checkBookings(bookings, String(resourceId)), () =>
-      freeGridSlots({
-        bookings,
-        duration,
-        from,
-        interval,
-        timezone,
-        to,
-      })
+    const free = checked(checkBookings(bookings, String(resourceId)), () =>
+      freeRanges(ranges, bookings)
     );
 
-    if (!grid.ok) {
-      return yield* Effect.fail(new AdapterError(grid.error));
+    if (!free.ok) {
+      return yield* Effect.fail(new AdapterError(free.error));
     }
 
-    return grid.value.flatMap(({ endMs, startMs }) => {
+    return free.value.flatMap(({ endMs, startMs }) => {
       const start = Temporal.Instant.fromEpochMilliseconds(startMs);
       const end = Temporal.Instant.fromEpochMilliseconds(endMs);
 
@@ -183,7 +190,7 @@ export function findSlots<S extends AnySchema, Tx>(
         previous === null
           ? { ...span, action: "book", now }
           : { ...span, action: "reschedule", now, previous },
-        relax ?? []
+        relaxed.value ?? []
       );
 
       return violations.length > 0

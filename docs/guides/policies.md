@@ -114,7 +114,7 @@ const maxFourPerDay = definePolicy(schema, {
 
 They are split so `findSlots` can judge hundreds of slots with one query per Policy, not one per slot.
 
-- `load` gets `{ resourceId, from, to, now, reads }`. `from` and `to` are the candidate's range; on `cancel` and Transitions, the stored Booking's; in `findSlots`, the whole search, `[from, to + duration)`.
+- `load` gets `{ resourceId, from, to, now, reads }`. `from` and `to` are the candidate's range; on `cancel` and Transitions, the stored Booking's; in `findSlots`, the whole search, `[from, to + duration)`, with the longest duration when a function chooses it.
 - `reads` holds `getBooking` and `listBookings`. Plugin data isn't there: a Plugin's own Policies read its tables.
 
 ### On Transitions
