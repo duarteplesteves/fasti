@@ -65,19 +65,21 @@ type Slots<S extends AnySchema, W, X> = readonly Slot<
   Extract<W, { readonly policy: RelaxedNames<X> }>
 >[];
 
-/** `findSlots` in form `F`: `book`'s Policies (`B`) without `excludeBookingId`, `reschedule`'s (`Rs`) with it, so `relax` and `waived` narrow by it. */
+/** `findSlots` in form `F`: `book`'s Policies (`B`, failing to load with `LB`) without `excludeBookingId`, `reschedule`'s (`Rs`, `LRs`) with it, so `relax`, `waived` and the load failures narrow by it. */
 export interface FindSlotsAction<
   F extends Form,
   S extends AnySchema,
   B extends Violation<string, unknown>,
   Rs extends Violation<string, unknown>,
+  LB = never,
+  LRs = never,
 > {
   <const X extends readonly B["policy"][] | undefined = undefined>(
     params: SearchParams<S, X> & { readonly excludeBookingId?: undefined }
-  ): Run<F, Slots<S, B, X>, FindSlotsError, never>;
+  ): Run<F, Slots<S, B, X>, FindSlotsError | LB, never>;
   <const X extends readonly Rs["policy"][] | undefined = undefined>(
     params: SearchParams<S, X> & { readonly excludeBookingId: BookingId }
-  ): Run<F, Slots<S, Rs, X>, FindSlotsError, never>;
+  ): Run<F, Slots<S, Rs, X>, FindSlotsError | LRs, never>;
 }
 
 /**

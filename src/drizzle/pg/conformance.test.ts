@@ -5,6 +5,7 @@ import type { SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { AnyPgTable } from "drizzle-orm/pg-core";
 import { integer, pgTable, uuid } from "drizzle-orm/pg-core";
+import { Effect } from "effect";
 import {
   assert,
   afterAll,
@@ -18,6 +19,12 @@ import {
 } from "vitest";
 
 import { defineAdapter } from "../../adapter/contract.js";
+import {
+  Scheduler,
+  defineHook as defineEffectHook,
+  definePolicy,
+} from "../../effect/index.js";
+import type { TxOf } from "../../effect/index.js";
 import { mintBookingId } from "../../framework/booking-id.js";
 import { createScheduler } from "../../framework/create-scheduler.js";
 import { noOverlapConstraint } from "../../schema/backstop-sql.js";
@@ -520,6 +527,85 @@ describe.skipIf(url === undefined)("drizzleAdapter on Postgres", () => {
         })
       ).rejects.toMatchObject({ cause: { code: "40001" } });
       expect(attempts).toBe(3);
+    });
+
+    it("an Effect-native Hook whose `tx` query raises 40001 once retries the unit: load and the Hook rerun, setup and after-commit run once", async () => {
+      const adapter = drizzleAdapter(database.db);
+      const counts = { afterCommit: 0, inTransaction: 0, load: 0, setup: 0 };
+
+      const counted = definePolicy(
+        uuidIdSchema,
+        { appliesTo: ["book"], name: "counted" },
+        Effect.sync(() => {
+          counts.setup += 1;
+
+          return () =>
+            Effect.sync(() => {
+              counts.load += 1;
+            });
+        }),
+        () => null
+      );
+
+      const policies = [counted] as const;
+
+      const hooks = [
+        defineEffectHook(
+          uuidIdSchema,
+          adapter,
+          { appliesTo: ["book"], when: "inTransaction" },
+          ({ tx }) =>
+            Effect.suspend(() => {
+              counts.inTransaction += 1;
+
+              // A driver error behind tryPromise and orDie: still recognised as transient, since it follows `cause`.
+              return counts.inTransaction === 1
+                ? Effect.orDie(
+                    Effect.tryPromise(
+                      async () => await tx.execute(raise("40001"))
+                    )
+                  )
+                : Effect.void;
+            })
+        ),
+        defineEffectHook(
+          uuidIdSchema,
+          adapter,
+          { appliesTo: ["book"], when: "afterCommit" },
+          () =>
+            Effect.sync(() => {
+              counts.afterCommit += 1;
+            })
+        ),
+      ];
+
+      class Retrying extends Scheduler<
+        Retrying,
+        typeof uuidIdSchema,
+        TxOf<typeof adapter>,
+        typeof policies
+      >()("test/Retrying") {}
+
+      const booking = await Effect.runPromise(
+        Retrying.use((s) => s.book({ ...slot, resourceId: roomA })).pipe(
+          Effect.provide(
+            Retrying.layer({ adapter, hooks, policies, schema: uuidIdSchema })
+          )
+        )
+      );
+
+      expect(counts).toStrictEqual({
+        afterCommit: 1,
+        inTransaction: 2,
+        load: 2,
+        setup: 1,
+      });
+      await expect(
+        adapter(uuidIdSchema).listBookings({
+          overlapping: { from: slot.start, to: slot.end },
+          resourceId: roomA,
+        })
+      ).resolves.toMatchObject([{ id: booking.id }]);
     });
 
     it("through the Framework, 40001 from fasti's own verb is an AdapterError after 3 attempts", async () => {

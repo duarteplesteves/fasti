@@ -32,7 +32,12 @@ import {
 import type { PluginActionsOf } from "./plugin.js";
 import { appPolicy } from "./policy-pass.js";
 import type { RunnablePolicy } from "./policy-pass.js";
-import type { AnyPlainPolicyOf, AnyPolicyOf, ViolationFor } from "./policy.js";
+import type {
+  AnyPlainPolicyOf,
+  AnyPolicyOf,
+  LoadErrorFor,
+  ViolationFor,
+} from "./policy.js";
 import { reschedule } from "./reschedule.js";
 import type { RescheduleError, RescheduleParams } from "./reschedule.js";
 import { transition } from "./transition.js";
@@ -74,7 +79,7 @@ export type SchedulerActions<
     BookParams<S>,
     BookAlso<S, Tx>,
     Booking<S>,
-    BookError<S>,
+    BookError<S> | LoadErrorFor<P[number], "book">,
     ViolationFor<P[number] | PluginPolicy<S>, "book">
   >;
   /** Move a Booking in time or to another Resource, keeping its id and Status. */
@@ -83,7 +88,7 @@ export type SchedulerActions<
     RescheduleParams<S>,
     ChangeAlso<S, Tx>,
     Booking<S>,
-    RescheduleError<S>,
+    RescheduleError<S> | LoadErrorFor<P[number], "reschedule">,
     ViolationFor<P[number] | PluginPolicy<S>, "reschedule">
   >;
   /** Cancel a Booking, freeing its slot. Idempotent. */
@@ -92,7 +97,7 @@ export type SchedulerActions<
     CancelParams<S>,
     ChangeAlso<S, Tx>,
     CancelValue<S>,
-    CancelError<S>,
+    CancelError<S> | LoadErrorFor<P[number], "cancel">,
     ViolationFor<P[number] | PluginPolicy<S>, "cancel">
   >;
   /** Free slots on a Resource in a range, zoned in the caller's timezone. */
@@ -100,14 +105,18 @@ export type SchedulerActions<
     F,
     S,
     ViolationFor<P[number] | PluginPolicy<S>, "book">,
-    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">
+    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">,
+    LoadErrorFor<P[number], "book">,
+    LoadErrorFor<P[number], "reschedule">
   >;
   /** The earliest free slot across Resources, or `null`; a tie goes to the Resource listed first. */
   readonly findFirstSlot: FindFirstSlotAction<
     F,
     S,
     ViolationFor<P[number] | PluginPolicy<S>, "book">,
-    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">
+    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">,
+    LoadErrorFor<P[number], "book">,
+    LoadErrorFor<P[number], "reschedule">
   >;
 } & PluginActionsOf<S, Tx, F> &
   ([TransitionEdge<S>] extends [never]
