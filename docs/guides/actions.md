@@ -87,6 +87,18 @@ if (slots.ok) {
 ```
 
 - **The Grid.** Slots start at local midnight in `timezone` plus whole `interval`s, whatever the opening hours. Opening at 09:10 on a 15-minute Grid gives a first slot at 09:15.
+- **A duration per start.** `duration` also takes a function from each start on the Grid, as a `Temporal.ZonedDateTime` in `timezone`, to its minutes. For a long first visit and shorter follow-ups:
+
+  ```typescript
+  await scheduler.findSlots({
+    ...search,
+    duration: (start) => (start.toPlainDate().equals(firstVisit) ? 60 : 30),
+  });
+  ```
+
+  - It must be pure and synchronous: every duration is chosen before anything is read. Fetch what it needs before the call.
+  - When the chosen length doesn't fit, that start has no slot. No shorter one is tried.
+  - A bad value, such as `0` or `1.5`, is `InvalidParams` naming the first start it was returned for. A throw is a bug in your function, and rejects.
 - **Booking a slot.** A slot's `start` and `end` are `Temporal.ZonedDateTime`, for display. `book` takes Instants: `slot.start.toInstant()`. A slot's end may pass `to`.
 - **Policies.** It runs `book`'s Policies on every slot and hides those that break one. With `relax`, it lists them too, each with what it broke in `waived`:
 

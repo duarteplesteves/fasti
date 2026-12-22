@@ -26,7 +26,7 @@ fasti finds free slots and writes Bookings on the app's own database, with no do
 
 - Times are `Temporal` values, a global on Node 26+ and Bun 1.4+. Actions take `Temporal.Instant`. Opening hours take `Temporal.PlainTime` and an IANA `timezone`.
 - Ranges are half-open `[start, end)`, so 09:00–09:30 and 09:30–10:00 can both be booked.
-- `findSlots` returns slots as `Temporal.ZonedDateTime`. To book one, pass `slot.start.toInstant()` and `slot.end.toInstant()`. `duration` and `interval` are in minutes, and slot starts fall on a grid from local midnight in `timezone`.
+- `findSlots` returns slots as `Temporal.ZonedDateTime`. To book one, pass `slot.start.toInstant()` and `slot.end.toInstant()`. `duration` and `interval` are in minutes. `duration` can also be a pure, synchronous function `(start: Temporal.ZonedDateTime) => minutes`, when the length depends on the start; a start whose length doesn't fit has no slot. Slot starts fall on a grid from local midnight in `timezone`.
 
 **What is bookable**
 

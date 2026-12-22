@@ -48,3 +48,17 @@ For an `interval` that divides a day, the count is unchanged. One that doesn't r
 ## Amendment (2026-11-29): the budget is summed across Resources
 
 `findFirstSlot` searches several Resources in one call. Its budget is the number of Resources times one search's Grid-time count, so it is still at most 10,000 Grid times per call. There is no new constant. Over the limit, the issue is at `["resourceIds"]`, and its message names both ways out: smaller ranges or fewer Resources.
+
+## Amendment (2026-12-22): a duration per start, with a derived bound
+
+`duration` may be a pure function from a Grid start to minutes (fasti#273). A search still reads once, over a range that must cover its longest slot, so that length has to be known before any read.
+
+- **Every duration is chosen before any read**, once per Grid time per Resource, so at most 10,000 times per call. The longest one bounds the read. ADR 014's `[from, to + duration)` for `load` in `findSlots` is now `[from, to + the longest duration)`; a fixed `duration` is its own longest, so nothing changes for it.
+- **Each chosen duration has a fixed one's limits**: a whole number from 1 to 44,640 minutes. The first bad one ends the search with a single `InvalidParams` issue at `["duration"]`, naming its start, because a wrong function is often wrong at every start.
+- **A length that doesn't fit gives no slot.** No shorter one is tried, so there is at most one slot per Grid time.
+- **A throw in the function is the caller's defect**, as in a Policy's `check`.
+
+Rejected:
+
+- **A declared maximum, `{ max, at }`.** It repeats what the function already says, and a value over it would surface only after the reads.
+- **A list of time steps instead of a function.** Lengths that depend on the weekday or the time of day are awkward to write in it.

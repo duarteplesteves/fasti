@@ -13,6 +13,7 @@ import type {
   Issue,
   Recurrence,
   Slot,
+  SlotDuration,
   WeeklyRecurrence,
 } from "./index.js";
 
@@ -96,6 +97,30 @@ describe("export surface", () => {
     expectTypeOf<AvailabilityRule["recurrence"]>().toEqualTypeOf<Recurrence>();
     expectTypeOf<Recurrence>().toEqualTypeOf<WeeklyRecurrence>();
     expectTypeOf<WeeklyRecurrence["frequency"]>().toEqualTypeOf<"weekly">();
+  });
+
+  it("types a duration function's start, and refuses an async one", () => {
+    const params = {
+      bookings: [],
+      from: Temporal.Instant.from("2026-05-12T00:00:00Z"),
+      interval: 60,
+      resourceId: "doc-1",
+      rules: [],
+      timezone: "Europe/Lisbon",
+      to: Temporal.Instant.from("2026-05-13T00:00:00Z"),
+    };
+
+    core.findFreeSlots({
+      ...params,
+      duration: (start) => {
+        expectTypeOf(start).toEqualTypeOf<Temporal.ZonedDateTime>();
+
+        return 30;
+      },
+    });
+
+    expectTypeOf<() => Promise<number>>().not.toExtend<SlotDuration>();
+    expectTypeOf<number>().toExtend<SlotDuration>();
   });
 
   it("types waived from relax: never without it, AvailabilityViolation with it", () => {

@@ -35,6 +35,7 @@ export type {
   ExpandedWindow,
   Recurrence,
   Slot,
+  SlotDuration,
   WeeklyRecurrence,
 } from "./types.js";
 

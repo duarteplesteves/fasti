@@ -290,4 +290,66 @@ describe("findFirstSlot", () => {
     assert(!result.ok, "expected an error");
     expect(result.error._tag).toBe("AdapterError");
   });
+
+  it("with a duration per start, returns the earliest start whose chosen length fits", async () => {
+    const scheduler = createScheduler({
+      adapter: await seeded(),
+      policies: [],
+      schema,
+    });
+
+    // `a` is booked 09:00–10:00 and `b` 09:30–10:00, so `b` at 09:00 fits 30 minutes, not 60.
+    for (const [resourceId, start] of [
+      [a, nine],
+      [b, nine.add({ minutes: 30 })],
+    ] as const) {
+      unwrap(
+        await scheduler.book({
+          end: nine.add({ hours: 1 }),
+          resourceId,
+          start,
+        })
+      );
+    }
+
+    const short = unwrap(
+      await scheduler.findFirstSlot({
+        ...day,
+        duration: (start) => (start.hour === 9 ? 30 : 60),
+      })
+    );
+
+    expect(short?.resourceId).toBe(b);
+    expect(short?.end.toInstant()).toStrictEqual(nine.add({ minutes: 30 }));
+
+    const long = unwrap(
+      await scheduler.findFirstSlot({
+        ...day,
+        duration: (start) => (start.hour === 9 ? 60 : 30),
+      })
+    );
+
+    expect(long?.resourceId).toBe(a);
+    expect(long?.start.hour).toBe(10);
+    expect(long?.end.toInstant()).toStrictEqual(nine.add({ minutes: 90 }));
+  });
+
+  it("reports a bad chosen duration before any Adapter call", async () => {
+    const scheduler = createScheduler({
+      adapter: refusing,
+      policies: [],
+      schema,
+    });
+
+    const result = await scheduler.findFirstSlot({
+      ...day,
+      duration: (start) => (start.hour === 12 ? 0 : 60),
+    });
+
+    assert(!result.ok, "expected an error");
+    assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+    expect(result.error.issues.map((i) => i.path)).toStrictEqual([
+      ["duration"],
+    ]);
+  });
 });

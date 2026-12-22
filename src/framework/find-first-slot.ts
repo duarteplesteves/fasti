@@ -56,7 +56,7 @@ export interface FindFirstSlotAction<
 
 /**
  * The earliest free slot across Resources: `findSlots` on each, the soonest start wins, a tie to the Resource listed first.
- * The ADR 019 budget is summed across Resources. Unlocked reads, no Hooks.
+ * The ADR 019 budget is summed across Resources. A `duration` function runs for each Resource, before that Resource's reads. Unlocked reads, no Hooks.
  *
  * @returns An Effect of the Slot, or `null` when none is free; it fails as `findSlots` does, and with `InvalidParams` before any Adapter call.
  */
@@ -81,7 +81,7 @@ export function findFirstSlot<S extends AnySchema, Tx>(
 
   const gridTimes = resourceIds.length * perResource;
 
-  // Every issue, the summed budget's too, before any Adapter call (Invariant 5); each findSlots then rechecks its own.
+  // Every issue, the summed budget's too, before any Adapter call (Invariant 5); each findSlots then rechecks its own, and what a `duration` function returns.
   const valid = checked(
     [
       ...searchIssues,

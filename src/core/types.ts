@@ -87,6 +87,9 @@ export interface Slot<W = never> {
   waived: readonly W[];
 }
 
+/** A Slot's length in whole minutes, or a pure function choosing it from each Grid start, zoned in the search's `timezone`. */
+export type SlotDuration = number | ((start: Temporal.ZonedDateTime) => number);
+
 /**
  * One concrete application of one `AvailabilityRule` on one calendar date
  * in that rule's timezone. Output of `expandRules()`.

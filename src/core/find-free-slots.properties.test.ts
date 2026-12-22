@@ -19,14 +19,14 @@ import { propConfig } from "../test-utils/prop-config.js";
 import { unwrap } from "../test-utils/results.js";
 import { findFreeSlots } from "./find-free-slots.js";
 import { isSlotValid } from "./is-slot-valid.js";
-import type { AvailabilityRule, Booking } from "./types.js";
+import type { AvailabilityRule, Booking, SlotDuration } from "./types.js";
 
 /** Slots for `rule` and `booking` on one grid, all on the rule's resource. */
 function slotsIn(
   grid: {
     rule: AvailabilityRule;
     booking: Booking;
-    duration: number;
+    duration: SlotDuration;
     interval: number;
     timezone: string;
   },
@@ -227,6 +227,12 @@ function referenceGrid({
   return starts;
 }
 
+/** A choice that looks random from start to start, but is the same each time for one start. */
+function durationFrom(durations: readonly number[]) {
+  return (start: Temporal.ZonedDateTime) =>
+    durations[(start.epochMilliseconds / 60_000) % durations.length] ?? 30;
+}
+
 /** Asserts that a search returns exactly the Grid slots `isSlotValid` accepts. */
 function expectAgreesWithIsSlotValid(
   params: Parameters<typeof findFreeSlots>[0]
@@ -277,6 +283,43 @@ describe(`${findFreeSlots.name} (property)`, () => {
         timezone,
         to: range.to,
       });
+    }
+  );
+
+  test.prop(
+    [
+      arbShortCase,
+      arbRulesForResource("r1"),
+      array(arbDuration(), { maxLength: 7, minLength: 2 }),
+      integer({ max: 240, min: 15 }),
+      arbTimezone(),
+    ],
+    propConfig
+  )(
+    "returns exactly the Grid slots isSlotValid accepts, with a duration per start",
+    ({ bookings, range }, rules, durations, interval, timezone) => {
+      expectAgreesWithIsSlotValid({
+        bookings,
+        duration: durationFrom(durations),
+        from: range.from,
+        interval,
+        resourceId: "r1",
+        rules,
+        timezone,
+        to: range.to,
+      });
+    }
+  );
+
+  test.prop([arbRelaxed], propConfig)(
+    "a function that always chooses n finds what the fixed duration n does",
+    ({ grid, range: { from, to } }) => {
+      const chosen = { ...grid, duration: () => grid.duration };
+
+      expect(slotsIn(chosen, from, to)).toStrictEqual(slotsIn(grid, from, to));
+      expect(relaxedSlotsIn(chosen, from, to)).toStrictEqual(
+        relaxedSlotsIn(grid, from, to)
+      );
     }
   );
 

@@ -1058,3 +1058,216 @@ describe("findFreeSlots' Grid", () => {
     expect(gridIn(timezone, from, to)).toHaveLength(2);
   });
 });
+
+/** Each slot of a search as "start–end" in local time. */
+function times(search: Parameters<typeof findFreeSlots>[0]) {
+  return unwrap(findFreeSlots(search)).map(({ end, start }) =>
+    [start, end]
+      .map((t) => t.toPlainTime().toString({ smallestUnit: "minute" }))
+      .join("–")
+  );
+}
+
+/** A local time with its offset, which tells a repeated hour's two occurrences apart. */
+function clock(time: Temporal.ZonedDateTime) {
+  return `${time.toPlainTime().toString({ smallestUnit: "minute" })}${time.offset}`;
+}
+
+describe("findFreeSlots with a duration per start", () => {
+  /** Tuesday 12 May 2026, starts 09:00 and 09:30 UTC, with a Booking at 10:00–11:00. */
+  const morning = {
+    bookings: [blockingAt("b1", "10:00", "11:00")],
+    from: Temporal.Instant.from("2026-05-12T09:00:00Z"),
+    interval: 30,
+    relax: ["availability"],
+    resourceId: "doc-1",
+    rules: [],
+    timezone: "UTC",
+    to: Temporal.Instant.from("2026-05-12T10:00:00Z"),
+  } as const;
+
+  it("gives each start the length chosen for it, and hides a start whose length doesn't fit", () => {
+    expect(
+      times({
+        ...morning,
+        duration: (start) => (start.minute === 0 ? 60 : 30),
+      })
+    ).toStrictEqual(["09:00–10:00", "09:30–10:00"]);
+
+    expect(times({ ...morning, duration: () => 60 })).toStrictEqual([
+      "09:00–10:00",
+    ]);
+  });
+
+  it.each([
+    [0, "Must be a positive integer (minutes), got 0."],
+    [1.5, "Must be a positive integer (minutes), got 1.5."],
+    [Number.NaN, "Must be a positive integer (minutes), got NaN."],
+    [44_641, "duration is 44641 minutes; the limit is 44640 (31 days)."],
+  ])(
+    "reports a chosen %s once, naming the first start it was chosen for",
+    (bad, message) => {
+      const result = findFreeSlots({
+        ...morning,
+        duration: (start) => (start.hour === 9 ? 30 : bad),
+        to: Temporal.Instant.from("2026-05-12T12:00:00Z"),
+      });
+
+      expect(result).toStrictEqual({
+        error: {
+          _tag: "InvalidParams",
+          issues: [
+            {
+              message: `At 2026-05-12T10:00:00+00:00[UTC]: ${message}`,
+              path: ["duration"],
+            },
+          ],
+        },
+        ok: false,
+      });
+    }
+  );
+
+  it("keeps a short start that ends before a Booking the longer start before it reaches", () => {
+    expect(
+      times({
+        ...morning,
+        bookings: [blockingAt("b1", "09:50", "10:20")],
+        duration: (start) => (start.minute === 0 ? 60 : 30),
+        interval: 15,
+        to: Temporal.Instant.from("2026-05-12T09:30:00Z"),
+      })
+    ).toStrictEqual(["09:15–09:45"]);
+  });
+
+  it("reports a bad choice together with the rules' and Bookings' issues", () => {
+    expect(
+      issuePaths(
+        findFreeSlots({
+          ...morning,
+          bookings: [
+            { ...blockingAt("b1", "10:00", "11:00"), resourceId: "x" },
+          ],
+          duration: () => 0,
+        })
+      )
+    ).toStrictEqual([["duration"], ["bookings", 0, "resourceId"]]);
+  });
+
+  it("never calls the function when another search param is invalid", () => {
+    expect(
+      issuePaths(
+        findFreeSlots({
+          ...morning,
+          duration: () => {
+            throw new Error("must not be called");
+          },
+          interval: 0,
+        })
+      )
+    ).toStrictEqual([["interval"]]);
+  });
+
+  it("lets a throw in the function through: it's the caller's defect", () => {
+    const boom = new Error("boom");
+
+    expect(() =>
+      findFreeSlots({
+        ...morning,
+        duration: () => {
+          throw boom;
+        },
+      })
+    ).toThrow(boom);
+  });
+
+  it.each([
+    // 01:00 → 02:00: 01:00 and 01:30 don't exist, and 00:30 plus 60 minutes is 02:30.
+    [
+      "2026-03-29",
+      ["00:00+00:00", "00:30+00:00", "02:00+01:00", "02:30+01:00"],
+      ["02:00+01:00", "02:30+01:00", "03:00+01:00", "03:30+01:00"],
+    ],
+    // 02:00 → 01:00: only the first 01:00 and 01:30, and 01:30 plus 60 minutes is the second 01:30.
+    [
+      "2026-10-25",
+      [
+        "00:00+01:00",
+        "00:30+01:00",
+        "01:00+01:00",
+        "01:30+01:00",
+        "02:00+00:00",
+        "02:30+00:00",
+      ],
+      [
+        "01:00+01:00",
+        "01:30+01:00",
+        "01:00+00:00",
+        "01:30+00:00",
+        "03:00+00:00",
+        "03:30+00:00",
+      ],
+    ],
+  ])(
+    "on Lisbon's clock change of %s, chooses for real Grid starts only, and adds elapsed minutes",
+    (date, starts, ends) => {
+      const midnight =
+        Temporal.PlainDate.from(date).toZonedDateTime("Europe/Lisbon");
+
+      const seen: Temporal.ZonedDateTime[] = [];
+
+      const slots = unwrap(
+        findFreeSlots({
+          ...morning,
+          bookings: [],
+          duration: (start) => {
+            seen.push(start);
+
+            return 60;
+          },
+          from: midnight.toInstant(),
+          timezone: "Europe/Lisbon",
+          to: midnight.with({ hour: 3 }).toInstant(),
+        })
+      );
+
+      expect(seen.map(clock)).toStrictEqual(starts);
+      expect(new Set(seen.map((s) => s.timeZoneId))).toStrictEqual(
+        new Set(["Europe/Lisbon"])
+      );
+      expect(slots.map((s) => clock(s.end))).toStrictEqual(ends);
+    }
+  );
+
+  it("tags only the starts whose chosen length runs past closing", () => {
+    const closesAt10: AvailabilityRule = {
+      recurrence: { daysOfWeek: [2], frequency: "weekly", interval: 1 },
+      resourceId: "doc-1",
+      timeWindow: {
+        end: Temporal.PlainTime.from("10:00"),
+        start: Temporal.PlainTime.from("09:00"),
+      },
+      timezone: "UTC",
+    };
+
+    function waivedWith(second: number) {
+      return unwrap(
+        findFreeSlots({
+          ...morning,
+          bookings: [],
+          duration: (start) => (start.minute === 0 ? 60 : second),
+          rules: [closesAt10],
+        })
+      ).map((s) => s.waived.map((w) => w.policy));
+    }
+
+    expect(waivedWith(30)).toStrictEqual([[], []]);
+    expect(waivedWith(45)).toStrictEqual([[], ["availability"]]);
+  });
+
+  it("frees the excluded Booking's time for a chosen length", () => {
+    expect(
+      times({ ...morning, duration: () => 60, excludeBookingId: "b1" })
+    ).toStrictEqual(["09:00–10:00", "09:30–10:30"]);
+  });
+});
