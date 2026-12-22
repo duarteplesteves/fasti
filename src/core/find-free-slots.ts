@@ -257,7 +257,11 @@ export function gridTimeCount({
   );
 }
 
-/** Whether the caller chooses each start's duration, rather than fixing one. */
+/**
+ * Whether the caller chooses each start's duration, rather than fixing one.
+ *
+ * @returns True for a function, false for a number.
+ */
 function isChosen(
   duration: SlotDuration
 ): duration is Exclude<SlotDuration, number> {

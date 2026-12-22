@@ -880,13 +880,16 @@ describe("findSlots with a duration per start", () => {
       createScheduler({ adapter: refusing, schema }).findSlots(search)
     ).rejects.toBe(boom);
 
-    const exit = await Effect.runPromiseExit(
-      Effect.flatMap(DurationScheduler, (scheduler) =>
-        scheduler.findSlots(search)
-      ).pipe(
-        Effect.provide(DurationScheduler.layer({ adapter: refusing, schema }))
+    const effectForm = await Effect.runPromise(
+      Effect.provide(
+        DurationScheduler,
+        DurationScheduler.layer({ adapter: refusing, schema })
       )
     );
+
+    // Called outside any Effect, which would catch the throw itself.
+    const found = effectForm.findSlots(search);
+    const exit = await Effect.runPromiseExit(found);
 
     assert(Exit.isFailure(exit), "expected a failure");
     expect(Cause.hasDies(exit.cause)).toBeTruthy();

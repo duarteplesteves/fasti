@@ -97,14 +97,14 @@ export function findSlots<S extends AnySchema, Tx>(
   const { adapter } = ctx;
   const { duration, excludeBookingId, interval, resourceId, timezone } = params;
 
-  const from = floorMs(params.from);
-  const to = floorMs(params.to);
-
-  const target = excludeBookingId === undefined ? "book" : "reschedule";
-  const policies = applicable(ctx, target);
-  const relaxed = parseRelax(policies, target, params);
-
   return Effect.gen(function* findSlotsRun() {
+    const from = floorMs(params.from);
+    const to = floorMs(params.to);
+
+    const target = excludeBookingId === undefined ? "book" : "reschedule";
+    const policies = applicable(ctx, target);
+    const relaxed = parseRelax(policies, target, params);
+
     const candidates = searchCandidates({
       duration,
       from,

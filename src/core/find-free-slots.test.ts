@@ -1128,6 +1128,18 @@ describe("findFreeSlots with a duration per start", () => {
     }
   );
 
+  it("keeps a short start that ends before a Booking the longer start before it reaches", () => {
+    expect(
+      times({
+        ...morning,
+        bookings: [blockingAt("b1", "09:50", "10:20")],
+        duration: (start) => (start.minute === 0 ? 60 : 30),
+        interval: 15,
+        to: Temporal.Instant.from("2026-05-12T09:30:00Z"),
+      })
+    ).toStrictEqual(["09:15–09:45"]);
+  });
+
   it("reports a bad choice together with the rules' and Bookings' issues", () => {
     expect(
       issuePaths(
