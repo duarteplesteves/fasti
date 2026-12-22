@@ -144,10 +144,13 @@ describe("race safety", () => {
         to: start.add({ hours: 8 }),
       };
 
-      const maxThreePerDay = definePolicy(schema, {
-        appliesTo: ["book"],
-        check: (_candidate, count: number) => (count >= 3 ? { count } : null),
-        load: async ({ reads, resourceId }) => {
+      const maxThreePerDay = definePolicy(
+        schema,
+        {
+          appliesTo: ["book"],
+          name: "maxThreePerDay",
+        },
+        async ({ reads, resourceId }) => {
           const today = await reads.listBookings({
             overlapping: day,
             resourceId,
@@ -155,8 +158,8 @@ describe("race safety", () => {
 
           return today.length;
         },
-        name: "maxThreePerDay",
-      });
+        (_candidate, count: number) => (count >= 3 ? { count } : null)
+      );
 
       const scheduler = createScheduler({
         adapter: await seeded(),

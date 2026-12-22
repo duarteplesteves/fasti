@@ -490,13 +490,17 @@ describe("the Promise face crossing (R2)", () => {
     const logs: LogEntry[] = [];
 
     const hooks = [
-      defineHook(promiseSchema, adapter, {
-        appliesTo: "*",
-        run: () => {
-          throw new Error("mail server down");
+      defineHook(
+        promiseSchema,
+        adapter,
+        {
+          appliesTo: "*",
+          when: "afterCommit",
         },
-        when: "afterCommit",
-      }),
+        () => {
+          throw new Error("mail server down");
+        }
+      ),
     ];
 
     const exit = await Effect.runPromiseExit(

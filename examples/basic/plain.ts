@@ -22,10 +22,13 @@ function lisbonDay(instant: Temporal.Instant): Temporal.PlainDate {
 }
 
 /** A Policy of your own: at most three blocking Bookings per Lisbon day on a Resource. */
-const maxThreePerDay = definePolicy(schema, {
-  appliesTo: ["book"],
-  // Once per call, under the Resource Lock: the Bookings on the days the call covers.
-  load: ({ from, reads, resourceId, to }) =>
+const maxThreePerDay = definePolicy(
+  schema,
+  {
+    appliesTo: ["book"],
+    name: "maxThreePerDay",
+  }, // Once per call, under the Resource Lock: the Bookings on the days the call covers.
+  ({ from, reads, resourceId, to }) =>
     reads.listBookings({
       overlapping: {
         from: from.toZonedDateTimeISO("Europe/Lisbon").startOfDay().toInstant(),
@@ -36,9 +39,8 @@ const maxThreePerDay = definePolicy(schema, {
           .toInstant(),
       },
       resourceId,
-    }),
-  // Once per candidate: one on `book`, one per Grid slot in `findSlots`.
-  check: (candidate, bookings) => {
+    }), // Once per candidate: one on `book`, one per Grid slot in `findSlots`.
+  (candidate, bookings) => {
     const count = bookings.filter(
       (b) =>
         b.status === "booked" &&
@@ -46,9 +48,8 @@ const maxThreePerDay = definePolicy(schema, {
     ).length;
 
     return count >= 3 ? { count } : null;
-  },
-  name: "maxThreePerDay",
-});
+  }
+);
 
 /** The prebuilt `notice`, here at zero minutes: no start in the past. */
 const noPastStarts = notice(schema, { appliesTo: ["book"], minimum: 0 });

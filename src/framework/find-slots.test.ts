@@ -258,14 +258,17 @@ describe("findSlots", () => {
 
 describe("findSlots with Policies", () => {
   /** Breaks at a slot starting 12:00 Lisbon. */
-  const noLunch = definePolicy(schema, {
-    appliesTo: ["book"],
-    check: ({ start }) =>
+  const noLunch = definePolicy(
+    schema,
+    {
+      appliesTo: ["book"],
+      name: "noLunch",
+    },
+    ({ start }) =>
       start.toZonedDateTimeISO("Europe/Lisbon").hour === 12
         ? { lunch: true }
-        : null,
-    name: "noLunch",
-  });
+        : null
+  );
 
   /** Monday 3 June 2030, hourly starts 08:00–16:00 Lisbon. */
   const day = {
@@ -339,14 +342,17 @@ describe("findSlots with Policies", () => {
   it("runs load once per call, over [from, to + duration)", async () => {
     const loads: unknown[] = [];
 
-    const counted = definePolicy(schema, {
-      appliesTo: ["book"],
-      check: () => null,
-      load: ({ from: f, resourceId, to }) => {
+    const counted = definePolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "counted",
+      },
+      ({ from: f, resourceId, to }) => {
         loads.push({ from: f, resourceId, to });
       },
-      name: "counted",
-    });
+      () => null
+    );
 
     const scheduler = createScheduler({
       adapter: await seeded(),
@@ -370,9 +376,13 @@ describe("findSlots with Policies", () => {
     const seen: unknown[] = [];
 
     /** Refuses moving a Booking to a later slot. */
-    const noLater = definePolicy(schema, {
-      appliesTo: ["reschedule"],
-      check: (candidate) => {
+    const noLater = definePolicy(
+      schema,
+      {
+        appliesTo: ["reschedule"],
+        name: "noLater",
+      },
+      (candidate) => {
         seen.push(candidate.previous.id);
 
         return Temporal.Instant.compare(
@@ -381,9 +391,8 @@ describe("findSlots with Policies", () => {
         ) > 0
           ? { later: true }
           : null;
-      },
-      name: "noLater",
-    });
+      }
+    );
 
     const scheduler = createScheduler({
       adapter: await seeded(),
@@ -681,14 +690,17 @@ describe("findSlots with a duration per start", () => {
   it("runs load once, over [from, to + the longest chosen duration)", async () => {
     const loads: unknown[] = [];
 
-    const counted = definePolicy(schema, {
-      appliesTo: ["book"],
-      check: () => null,
-      load: ({ from: f, to }) => {
+    const counted = definePolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "counted",
+      },
+      ({ from: f, to }) => {
         loads.push({ from: f, to });
       },
-      name: "counted",
-    });
+      () => null
+    );
 
     const scheduler = createScheduler({
       adapter: await seeded(),
@@ -786,15 +798,18 @@ describe("findSlots with a duration per start", () => {
   it("with excludeBookingId, judges reschedule's Policies on the chosen end", async () => {
     const { adapter, booking } = await bookedAt("09:00", "09:30");
 
-    const sameLength = definePolicy(schema, {
-      appliesTo: ["reschedule"],
-      check: ({ end, previous, start }) =>
+    const sameLength = definePolicy(
+      schema,
+      {
+        appliesTo: ["reschedule"],
+        name: "sameLength",
+      },
+      ({ end, previous, start }) =>
         start.until(end).total("minutes") ===
         previous.start.until(previous.end).total("minutes")
           ? null
-          : { resized: true },
-      name: "sameLength",
-    });
+          : { resized: true }
+    );
 
     const slots = unwrap(
       await createScheduler({

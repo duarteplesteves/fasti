@@ -31,25 +31,32 @@ const schema = defineSchema({
   resource: { idType: column.uuid<StaffId>() },
 });
 
-const maxPerDay = definePolicy(schema, {
-  appliesTo: ["book"],
-  check: (candidate) =>
-    candidate.start.equals(candidate.end) ? { reason: "empty" } : null,
-  name: "maxPerDay",
-});
+const maxPerDay = definePolicy(
+  schema,
+  {
+    appliesTo: ["book"],
+    name: "maxPerDay",
+  },
+  (candidate) =>
+    candidate.start.equals(candidate.end) ? { reason: "empty" } : null
+);
 
 const policies = [
   notice(schema, { appliesTo: ["book", "reschedule"], minimum: 60 }),
   maxPerDay,
 ] as const;
 
-const audit = defineHook(schema, adapter, {
-  appliesTo: "*",
-  run: (event) => {
-    console.log(event.action);
+const audit = defineHook(
+  schema,
+  adapter,
+  {
+    appliesTo: "*",
+    when: "afterCommit",
   },
-  when: "afterCommit",
-});
+  (event) => {
+    console.log(event.action);
+  }
+);
 
 const scheduler = createScheduler({
   adapter,

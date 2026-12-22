@@ -81,3 +81,12 @@ declare const erased: unique symbol;
 export interface ErasedError {
   readonly [erased]: true;
 }
+
+/** An Effect-native Policy's `load` failed with its own typed error: an operational failure, not a refusal, so `relax` never waives it. An `AdapterError` stays an `AdapterError`. */
+export interface PolicyLoadError<N extends string = string, E = unknown> {
+  readonly _tag: "PolicyLoadError";
+  /** The Policy whose `load` failed. */
+  readonly policy: N;
+  /** What its `load` failed with. */
+  readonly error: E;
+}

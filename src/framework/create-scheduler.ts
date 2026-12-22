@@ -6,7 +6,7 @@ import type { AnySchema } from "../schema/define-schema.js";
 import type { PolicyNamesOf } from "../schema/table.js";
 import type { ErasedError } from "./errors.js";
 import type { AnyHookOf } from "./hook.js";
-import type { AnyPolicyOf, UniqueNames } from "./policy.js";
+import type { AnyPlainPolicyOf, UniqueNames } from "./policy.js";
 import { exitToResult } from "./promise-crossing.js";
 import { bindActions } from "./scheduler-service.js";
 import type { SchedulerActions } from "./scheduler-service.js";
@@ -15,7 +15,7 @@ import type { SchedulerActions } from "./scheduler-service.js";
 export interface CreateSchedulerParams<
   S extends AnySchema,
   Tx,
-  P extends readonly AnyPolicyOf<S>[],
+  P extends readonly AnyPlainPolicyOf<S>[],
 > {
   /** The schema from `defineSchema`. */
   readonly schema: S;
@@ -31,7 +31,7 @@ export interface CreateSchedulerParams<
 export type Scheduler<
   S extends AnySchema,
   Tx,
-  P extends readonly AnyPolicyOf<S>[],
+  P extends readonly AnyPlainPolicyOf<S>[],
 > = SchedulerActions<S, Tx, P, "plain">;
 
 /** A plain `also`: sync or async, a {@link Result} either way. SchedulerActions types its context and Result at the call site. */
@@ -93,9 +93,20 @@ function plain<P, A, E>(
 export function createScheduler<
   S extends AnySchema,
   Tx,
-  const P extends readonly AnyPolicyOf<S>[] = readonly [],
+  const P extends readonly AnyPlainPolicyOf<S>[] = readonly [],
 >(params: CreateSchedulerParams<S, Tx, P>): Scheduler<S, Tx, P> {
-  const { base, plugins } = bindActions<S, Tx, P>(params);
+  const native = [...(params.policies ?? []), ...(params.hooks ?? [])].some(
+    // Plain-JS callers can get past the types.
+    (definition) => Predicate.hasProperty(definition, "form")
+  );
+
+  if (native) {
+    throw new Error(
+      "fasti: createScheduler takes plain Hooks and Policies: pass an Effect-native one, from @fastijs/scheduler/effect, to a Scheduler class's layer"
+    );
+  }
+
+  const { base, plugins } = bindActions<S, Tx>(params);
 
   const actions = {
     book: plain(base.book),

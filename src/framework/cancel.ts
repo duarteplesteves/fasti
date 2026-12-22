@@ -9,6 +9,7 @@ import type { Booking, ChangeAlso, FieldsPatch } from "./booking.js";
 import type {
   AdapterError,
   BookingNotFound,
+  PolicyLoadError,
   PolicyViolation,
   TransitionNotDeclared,
 } from "./errors.js";
@@ -52,7 +53,11 @@ export function cancel<S extends AnySchema, Tx, R = never>(
   params: CancelParams<S> &
     UnparsedRelax &
     AlsoParam<AlsoContext<ChangeAlso<S, Tx>>, Tx, R>
-): WriteEffect<CancelValue<S>, CancelError<S> | PolicyViolation, R> {
+): WriteEffect<
+  CancelValue<S>,
+  CancelError<S> | PolicyViolation | PolicyLoadError,
+  R
+> {
   const { id } = params;
 
   const policies = applicable(ctx, "cancel");
@@ -85,6 +90,7 @@ export function cancel<S extends AnySchema, Tx, R = never>(
         | TransitionNotDeclared<StatusOf<S>>
         | PolicyViolation
         | AdapterError
+        | PolicyLoadError
         | Retry
       > {
         if (booking.status === "cancelled") {

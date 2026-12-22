@@ -10,7 +10,7 @@ import type {
 import type { InvalidParams, Result } from "../core/result.js";
 import type { AvailabilityViolation, BookingId } from "../core/types.js";
 import { Scheduler as EffectScheduler } from "../effect/index.js";
-import type { SchedulerService } from "../effect/index.js";
+import type { LayerParams, SchedulerService } from "../effect/index.js";
 import type {
   BlockId,
   Block,
@@ -581,17 +581,20 @@ describe("forms", () => {
 
 describe("Policy types", () => {
   /** A Policy over `defaultSchema` whose `detail` is inferred from `check`. */
-  const closed = definePolicy(defaultSchema, {
-    appliesTo: ["book"],
-    check: (candidate) => {
+  const closed = definePolicy(
+    defaultSchema,
+    {
+      appliesTo: ["book"],
+      name: "closed",
+    },
+    (candidate) => {
       expectTypeOf(candidate).toEqualTypeOf<
         BookCandidate<typeof defaultSchema>
       >();
 
       return { reason: "closed" as const };
-    },
-    name: "closed",
-  });
+    }
+  );
 
   /** Never called: only the types are checked. */
   function withClosed() {
@@ -730,9 +733,13 @@ describe("Policy types", () => {
   type S = typeof defaultSchema;
 
   /** A Policy on both `reschedule` and `cancel`: its candidate is either. */
-  const late = definePolicy(defaultSchema, {
-    appliesTo: ["reschedule", "cancel"],
-    check: (candidate) => {
+  const late = definePolicy(
+    defaultSchema,
+    {
+      appliesTo: ["reschedule", "cancel"],
+      name: "late",
+    },
+    (candidate) => {
       expectTypeOf(candidate).toEqualTypeOf<
         RescheduleCandidate<S> | CancelCandidate<S>
       >();
@@ -742,9 +749,8 @@ describe("Policy types", () => {
       }
 
       return { late: true as const };
-    },
-    name: "late",
-  });
+    }
+  );
 
   type Late = Violation<"late", { late: true }>;
 
@@ -914,13 +920,14 @@ describe("Policy types", () => {
   });
 
   it("defaults the Effect-form Scheduler's fourth type parameter to readonly []", () => {
-    expectTypeOf(
-      EffectScheduler<unknown, typeof defaultSchema, undefined>()("test/NoKeys")
-        .layer
-    )
+    const NoKeys = EffectScheduler<unknown, typeof defaultSchema, undefined>()(
+      "test/NoKeys"
+    );
+
+    expectTypeOf(NoKeys.layer<readonly []>)
       .parameter(0)
       .toEqualTypeOf<
-        CreateSchedulerParams<typeof defaultSchema, undefined, readonly []>
+        LayerParams<typeof defaultSchema, undefined, readonly []>
       >();
   });
 

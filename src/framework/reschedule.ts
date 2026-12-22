@@ -16,6 +16,7 @@ import type {
   AdapterError,
   BookingNotFound,
   Conflict,
+  PolicyLoadError,
   PolicyViolation,
   SlotConflict,
   StatusMismatch,
@@ -66,7 +67,10 @@ export function reschedule<S extends AnySchema, Tx, R = never>(
     AlsoParam<AlsoContext<ChangeAlso<S, Tx>>, Tx, R>
 ): WriteEffect<
   Booking<S>,
-  RescheduleError<S> | SlotConflict<Conflict> | PolicyViolation,
+  | RescheduleError<S>
+  | SlotConflict<Conflict>
+  | PolicyViolation
+  | PolicyLoadError,
   R
 > {
   const { id } = params;
@@ -113,6 +117,7 @@ export function reschedule<S extends AnySchema, Tx, R = never>(
         | SlotConflict<Conflict>
         | PolicyViolation
         | AdapterError
+        | PolicyLoadError
         | Retry
       > {
         if (!ctx.codec.isBlocking(stored.status)) {

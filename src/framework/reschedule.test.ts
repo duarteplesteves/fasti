@@ -416,22 +416,34 @@ describe("reschedule", () => {
       const now = range.from.add({ hours: nowOffset });
 
       /** A notice-like Policy: the start is at least `minimum` minutes after `now`. */
-      const notice = definePolicy(schema, {
-        appliesTo: ["book", "reschedule"],
-        check: (candidate) => {
+      const notice = definePolicy(
+        schema,
+        {
+          appliesTo: ["book", "reschedule"],
+          name: "notice",
+        },
+        (candidate) => {
           const earliest = candidate.now.add({ minutes: minimum });
 
           return Temporal.Instant.compare(candidate.start, earliest) < 0
             ? { earliest: earliest.toString() }
             : null;
-        },
-        name: "notice",
-      });
+        }
+      );
 
       /** At most `limit` blocking Bookings start on a UTC day, the one being moved aside. */
-      const perDay = definePolicy(schema, {
-        appliesTo: ["book", "reschedule"],
-        check: (candidate, stored: readonly Booking<typeof schema>[]) => {
+      const perDay = definePolicy(
+        schema,
+        {
+          appliesTo: ["book", "reschedule"],
+          name: "perDay",
+        },
+        async ({ from: f, reads, resourceId, to }) =>
+          await reads.listBookings({
+            overlapping: { from: day(f), to: day(to).add({ hours: 24 }) },
+            resourceId,
+          }),
+        (candidate, stored: readonly Booking<typeof schema>[]) => {
           const count = stored.filter(
             (b) =>
               b.status === "booked" &&
@@ -440,14 +452,8 @@ describe("reschedule", () => {
           ).length;
 
           return count >= limit ? { count } : null;
-        },
-        load: async ({ from: f, reads, resourceId, to }) =>
-          await reads.listBookings({
-            overlapping: { from: day(f), to: day(to).add({ hours: 24 }) },
-            resourceId,
-          }),
-        name: "perDay",
-      });
+        }
+      );
 
       /** A fresh Adapter with `rules` and the reachable subset of `bookings`; the first id blocks. */
       async function seededWithPolicies() {

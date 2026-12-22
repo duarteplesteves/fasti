@@ -99,7 +99,7 @@ const surface = [
   },
   {
     module: effect,
-    names: ["Scheduler", "definePlugin"],
+    names: ["Scheduler", "defineHook", "definePlugin", "definePolicy"],
     source: "effect/index.js",
   },
   { module: memory, names: ["memoryAdapter"], source: "memory/index.js" },

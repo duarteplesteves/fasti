@@ -1,3 +1,4 @@
+import type { Adapter, GroupsOf } from "../adapter/contract.js";
 import type { StatusOf } from "../adapter/records.js";
 import type { AnySchema, TransitionEdge } from "../schema/define-schema.js";
 import type { StatusCodec } from "../schema/status-codec.js";
@@ -8,9 +9,10 @@ import type { BookAlso, BookError, BookParams } from "./book.js";
 import type { Booking, ChangeAlso } from "./booking.js";
 import { cancel } from "./cancel.js";
 import type { CancelError, CancelParams, CancelValue } from "./cancel.js";
-import type { CreateSchedulerParams } from "./create-scheduler.js";
 import { liftAdapter } from "./effect-adapter.js";
 import type { EffectAdapter } from "./effect-adapter.js";
+import type { BuiltEffectHook } from "./effect-hook.js";
+import type { BuiltEffectPolicy } from "./effect-policy.js";
 import { findFirstSlot } from "./find-first-slot.js";
 import type {
   FindFirstSlotAction,
@@ -30,7 +32,7 @@ import {
 import type { PluginActionsOf } from "./plugin.js";
 import { appPolicy } from "./policy-pass.js";
 import type { RunnablePolicy } from "./policy-pass.js";
-import type { AnyPolicyOf, ViolationFor } from "./policy.js";
+import type { AnyPlainPolicyOf, AnyPolicyOf, ViolationFor } from "./policy.js";
 import { reschedule } from "./reschedule.js";
 import type { RescheduleError, RescheduleParams } from "./reschedule.js";
 import { transition } from "./transition.js";
@@ -122,31 +124,46 @@ export type SchedulerService<
   P extends readonly AnyPolicyOf<S>[],
 > = SchedulerActions<S, Tx, P, "effect">;
 
+/** What the Actions bind to: plain definitions, or Effect-native ones their Layer has already built. */
+export interface BoundParams<S extends AnySchema, Tx> {
+  readonly schema: S;
+  readonly adapter: Adapter<Tx, GroupsOf<S>>;
+  readonly policies?: readonly (AnyPlainPolicyOf<S> | BuiltEffectPolicy<S>)[];
+  readonly hooks?: readonly (AnyHookOf<S, Tx> | BuiltEffectHook)[];
+}
+
+/**
+ * Throws on duplicate Policy names, across the installed Plugins' and the app's: plain-JS callers can get past UniqueNames and InstallablePlugins.
+ */
+export function checkPolicyNames(
+  schema: AnySchema,
+  policies: readonly { readonly name: string }[]
+): void {
+  const names = [...pluginPolicies(schema.plugins), ...policies].map(
+    (p) => p.name
+  );
+
+  const duplicate = names.find((n, i) => names.indexOf(n) !== i);
+
+  if (duplicate !== undefined) {
+    throw new Error(`fasti: two Policies are named ${duplicate}`);
+  }
+}
+
 /**
  * The Actions bound to a schema, an Adapter and Policies, Effect form, before either form types them: the built-ins in `base`, each installed Plugin's in `plugins` by name.
  * Throws on duplicate Policy names, across the Plugins' and the app's.
  *
  * @returns The bound Actions: `base` for the built-ins, `plugins` by Plugin name.
  */
-export function bindActions<
-  S extends AnySchema,
-  Tx,
-  P extends readonly AnyPolicyOf<S>[],
->(registered: CreateSchedulerParams<S, Tx, P>) {
+export function bindActions<S extends AnySchema, Tx>(
+  registered: BoundParams<S, Tx>
+) {
   const { adapter, schema } = registered;
-  // Widened from the caller's P: only the types need the tuple.
-  const policies: readonly AnyPolicyOf<S>[] = registered.policies ?? [];
-  const hooks: readonly AnyHookOf<S, Tx>[] = registered.hooks ?? [];
+  const policies = registered.policies ?? [];
+  const hooks = registered.hooks ?? [];
 
-  const first = pluginPolicies<S>(schema.plugins);
-
-  const names = [...first, ...policies].map((p) => p.name);
-  const duplicate = names.find((n, i) => names.indexOf(n) !== i);
-
-  // Plain-JS callers can get past UniqueNames and InstallablePlugins.
-  if (duplicate !== undefined) {
-    throw new Error(`fasti: two Policies are named ${duplicate}`);
-  }
+  checkPolicyNames(schema, policies);
 
   const lifted = liftAdapter(adapter(schema));
 
@@ -156,10 +173,10 @@ export function bindActions<
     busy: pluginBusy(schema.plugins),
     hooks: [
       ...pluginHooks<S, Tx>(schema.plugins, lifted),
-      ...hooks.map(appHook),
+      ...hooks.map((hook) => appHook<S, Tx>(hook)),
     ],
-    pluginPolicies: first,
-    policies: policies.map(appPolicy),
+    pluginPolicies: pluginPolicies<S>(schema.plugins),
+    policies: policies.map((policy) => appPolicy(policy)),
     schema,
   };
 
@@ -178,18 +195,16 @@ export function bindActions<
 }
 
 /**
- * Bind the Actions to a schema, an Adapter and Policies, Effect form. Throws on duplicate Policy names, across the Plugins' and the app's.
+ * Bind the Actions to a schema, an Adapter and Policies, Effect form, typed by the Policies tuple `P`. Throws on duplicate Policy names, across the Plugins' and the app's.
  *
  * @returns The scheduler in Effect form.
  */
 export function makeScheduler<
   S extends AnySchema,
   Tx,
-  const P extends readonly AnyPolicyOf<S>[],
->(
-  registered: CreateSchedulerParams<S, Tx, P>
-): SchedulerActions<S, Tx, P, "effect"> {
-  const { base, plugins } = bindActions<S, Tx, P>(registered);
+  P extends readonly AnyPolicyOf<S>[],
+>(registered: BoundParams<S, Tx>): SchedulerActions<S, Tx, P, "effect"> {
+  const { base, plugins } = bindActions<S, Tx>(registered);
 
   // Plugin names never take a scheduler key (defineSchema checks), so nothing here is overwritten.
   // SAFETY: each Action takes an optional Effect-form `also` and merges its value as WithAlso describes.

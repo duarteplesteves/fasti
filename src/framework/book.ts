@@ -11,6 +11,7 @@ import type { Booking, FieldsParam } from "./booking.js";
 import type {
   AdapterError,
   Conflict,
+  PolicyLoadError,
   PolicyViolation,
   SlotConflict,
 } from "./errors.js";
@@ -82,7 +83,7 @@ export function book<S extends AnySchema, Tx, R = never>(
     AlsoParam<{ readonly booking: Booking<S> }, Tx, R>
 ): WriteEffect<
   Booking<S>,
-  BookError | SlotConflict<Conflict> | PolicyViolation,
+  BookError | SlotConflict<Conflict> | PolicyViolation | PolicyLoadError,
   R
 > {
   const { resourceId } = params;

@@ -9,7 +9,7 @@ import type { BookingId, SlotDuration } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { floorMs } from "./booking.js";
 import { AdapterError } from "./errors.js";
-import type { BookingNotFound } from "./errors.js";
+import type { BookingNotFound, PolicyLoadError } from "./errors.js";
 import type { Form, Run } from "./forms.js";
 import { occupants } from "./occupancy.js";
 import { applicable, judge, loadPolicies, parseRelax } from "./policy-pass.js";
@@ -92,7 +92,7 @@ export function findSlots<S extends AnySchema, Tx>(
   params: FindSlotsParams<S> & UnparsedRelax
 ): Effect.Effect<
   readonly Slot<S, Violation<string, unknown>>[],
-  FindSlotsError
+  FindSlotsError | PolicyLoadError
 > {
   const { adapter } = ctx;
   const { duration, excludeBookingId, interval, resourceId, timezone } = params;

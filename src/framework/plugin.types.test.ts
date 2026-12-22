@@ -400,24 +400,36 @@ function unknownTargets() {
   const adapter = memoryAdapter();
 
   return [
-    defineHook(schema, adapter, {
-      // @ts-expect-error -- `list` reads.
-      appliesTo: ["notes.list"],
-      run: () => {},
-      when: "afterCommit",
-    }),
-    defineHook(schema, adapter, {
-      // @ts-expect-error -- notes has no `remove`.
-      appliesTo: ["notes.remove"],
-      run: () => {},
-      when: "afterCommit",
-    }),
-    defineHook(schema, adapter, {
-      // @ts-expect-error -- no Plugin named memos is installed.
-      appliesTo: ["memos.add"],
-      run: () => {},
-      when: "afterCommit",
-    }),
+    defineHook(
+      schema,
+      adapter,
+      {
+        // @ts-expect-error -- `list` reads.
+        appliesTo: ["notes.list"],
+        when: "afterCommit",
+      },
+      () => {}
+    ),
+    defineHook(
+      schema,
+      adapter,
+      {
+        // @ts-expect-error -- notes has no `remove`.
+        appliesTo: ["notes.remove"],
+        when: "afterCommit",
+      },
+      () => {}
+    ),
+    defineHook(
+      schema,
+      adapter,
+      {
+        // @ts-expect-error -- no Plugin named memos is installed.
+        appliesTo: ["memos.add"],
+        when: "afterCommit",
+      },
+      () => {}
+    ),
   ];
 }
 
@@ -426,18 +438,22 @@ describe("Hook targets on Plugin Actions", () => {
 
   it('narrows a `"notes.add"` Hook to its `also` context plus `action`, in both styles', () => {
     for (const each of [schema, promiseSchema]) {
-      defineHook(each, adapter, {
-        appliesTo: ["notes.add"],
-        run: (event) => {
+      defineHook(
+        each,
+        adapter,
+        {
+          appliesTo: ["notes.add"],
+          when: "inTransaction",
+        },
+        (event) => {
           expectTypeOf(event).toEqualTypeOf<
             { readonly action: "notes.add" } & { readonly note: AppNote } & {
               readonly tx: undefined;
               readonly now: Temporal.Instant;
             }
           >();
-        },
-        when: "inTransaction",
-      });
+        }
+      );
     }
   });
 

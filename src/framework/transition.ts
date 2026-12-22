@@ -10,6 +10,7 @@ import type {
   AdapterError,
   BookingNotFound,
   Conflict,
+  PolicyLoadError,
   PolicyViolation,
   SlotConflict,
   StatusMismatch,
@@ -125,7 +126,10 @@ export function transition<S extends AnySchema, Tx, R = never>(
     AlsoParam<AlsoContext<ChangeAlso<S, Tx>>, Tx, R>
 ): WriteEffect<
   Booking<S>,
-  TransitionError<S> | SlotConflict<Conflict> | PolicyViolation,
+  | TransitionError<S>
+  | SlotConflict<Conflict>
+  | PolicyViolation
+  | PolicyLoadError,
   R
 > {
   const { id } = params;
@@ -178,6 +182,7 @@ export function transition<S extends AnySchema, Tx, R = never>(
         | SlotConflict<Conflict>
         | PolicyViolation
         | AdapterError
+        | PolicyLoadError
         | Retry
       > {
         if (stored.status !== from) {

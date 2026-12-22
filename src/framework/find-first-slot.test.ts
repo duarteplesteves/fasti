@@ -133,12 +133,15 @@ describe("findFirstSlot", () => {
 
   it("judges each Resource by the Policies, and returns a relaxed slot with waived", async () => {
     /** Breaks at a slot on `a` starting 09:00 Lisbon. */
-    const aLate = definePolicy(schema, {
-      appliesTo: ["book"],
-      check: ({ resourceId, start }) =>
-        resourceId === a && start.equals(nine) ? { late: true } : null,
-      name: "aLate",
-    });
+    const aLate = definePolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "aLate",
+      },
+      ({ resourceId, start }) =>
+        resourceId === a && start.equals(nine) ? { late: true } : null
+    );
 
     const scheduler = createScheduler({
       adapter: await seeded(),

@@ -7,6 +7,7 @@ import { checked } from "../core/result.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { floorMs } from "./booking.js";
+import type { PolicyLoadError } from "./errors.js";
 import { findSlots } from "./find-slots.js";
 import type { FindSlotsError, FindSlotsParams, Slot } from "./find-slots.js";
 import type { Form, Run } from "./forms.js";
@@ -63,7 +64,10 @@ export interface FindFirstSlotAction<
 export function findFirstSlot<S extends AnySchema, Tx>(
   ctx: ActionContext<S, Tx>,
   params: FindFirstSlotParams<S> & UnparsedRelax
-): Effect.Effect<Slot<S, Violation<string, unknown>> | null, FindSlotsError> {
+): Effect.Effect<
+  Slot<S, Violation<string, unknown>> | null,
+  FindSlotsError | PolicyLoadError
+> {
   const { resourceIds, ...search } = params;
 
   if (resourceIds.length === 0) {
