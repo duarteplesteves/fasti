@@ -42,7 +42,7 @@ fasti finds free slots and writes Bookings on the app's own database, with no do
 **Writes of the app's own**
 
 - `also` holds the app's own writes for one call, in fasti's transaction. Its body is queries through its `tx` and nothing else: other writes escape the rollback, and calling an Action there deadlocks on the same Resource. Keep it fast, since it runs under the lock, and safe to rerun, since Postgres Adapters retry the whole unit on a deadlock. Return `{ ok: true as const, value }` to commit, or `{ ok: false as const, error }` to roll back as `Vetoed`.
-- Emails, webhooks and other outside effects go in an after-commit Hook (`defineHook` with `when: "afterCommit"`) or after the call returns `ok`. After-commit Hooks run once with no retry. When an effect must never be lost, follow the outbox in the Hooks guide.
+- Emails, webhooks and other outside effects go in an after-commit Hook (`defineHook(schema, adapter, { when: "afterCommit", appliesTo }, handler)`) or after the call returns `ok`. In an Effect app, use `defineHook` and `definePolicy` from `@fastijs/scheduler/effect`, which take Effect handlers and obtain services in an outer Effect, never `runPromise`. After-commit Hooks run once with no retry. When an effect must never be lost, follow the outbox in the Hooks guide.
 - `relax` comes from the app's backend, after it checks who is calling: fasti has no users or roles.
 
 **Database**

@@ -20,17 +20,18 @@ import { createScheduler, defineHook } from "@fastijs/scheduler";
 const adapter = drizzleAdapter(db);
 
 // Every change to a Booking leaves a row in an audit table of your own.
-const audit = defineHook(schema, adapter, {
-  when: "inTransaction",
-  appliesTo: ["book", "reschedule", "cancel"],
-  run: async ({ action, booking, now, tx }) => {
+const audit = defineHook(
+  schema,
+  adapter,
+  { when: "inTransaction", appliesTo: ["book", "reschedule", "cancel"] },
+  async ({ action, booking, now, tx }) => {
     await tx.insert(auditLog).values({
       action,
       at: new Date(now.epochMilliseconds),
       bookingId: booking.id,
     });
   },
-});
+);
 ```
 
 - It runs on the Action's `tx`, after `also`, under the Resource Lock: a slow one delays every other write to that Resource.
@@ -40,13 +41,14 @@ const audit = defineHook(schema, adapter, {
 ## After the commit
 
 ```typescript
-const confirm = defineHook(schema, adapter, {
-  when: "afterCommit",
-  appliesTo: ["book"],
-  run: async ({ booking }) => {
+const confirm = defineHook(
+  schema,
+  adapter,
+  { when: "afterCommit", appliesTo: ["book"] },
+  async ({ booking }) => {
     await sendConfirmation(booking);
   },
-});
+);
 
 const scheduler = createScheduler({ adapter, hooks: [audit, confirm], schema });
 ```
@@ -59,13 +61,14 @@ const scheduler = createScheduler({ adapter, hooks: [audit, confirm], schema });
 An after-commit Hook isn't retried. If the process dies between the commit and the Hook, the email is never sent, though the Booking is saved. Instead, insert an outbox row in the transaction, and send it from a background job:
 
 ```typescript
-const outbox = defineHook(schema, adapter, {
-  when: "inTransaction",
-  appliesTo: ["book"],
-  run: async ({ booking, tx }) => {
+const outbox = defineHook(
+  schema,
+  adapter,
+  { when: "inTransaction", appliesTo: ["book"] },
+  async ({ booking, tx }) => {
     await tx.insert(emailOutbox).values({ template: "confirmation", bookingId: booking.id });
   },
-});
+);
 ```
 
 After an interrupt (Effect form), after-commit Hooks run in the background, so a serverless platform that freezes the function once it responds can still lose them.
@@ -76,28 +79,29 @@ At least one target, or `"*"`:
 
 | Target                          | Runs on                                                                     |
 | ------------------------------- | --------------------------------------------------------------------------- |
-| `"book"`, `"reschedule"`, `"cancel"`, `"transition"` | that Action                                            |
+| `"book"`, `"reschedule"`, `"cancel"` | that Action                                                       |
 | `"availability.set"`, `"blocks.create"`, `"<plugin>.<action>"` | an installed Plugin's write Action           |
 | `{ to: "noShow" }`              | every declared Transition into that Status                                  |
 | `{ from: "booked", to: "noShow" }` | that one Transition                                                      |
 | `"*"`                           | every write Action, Plugins' included, and ones a later schema change adds  |
 
-Transitions into `cancelled` belong to `"cancel"`. An unknown name, a Plugin that isn't installed, an undeclared Transition or an empty `appliesTo` is a type error, and `defineHook` throws on it.
+There is no `"transition"` target: name the edges. Transitions into `cancelled` belong to `"cancel"`. An unknown name, a Plugin that isn't installed, an undeclared Transition or an empty `appliesTo` is a type error, and `defineHook` throws on it.
 
-`run` gets what that Action's [`also` gets](./also.md#what-it-gets), plus `action`. Narrow on `action` when a Hook has several targets:
+The handler gets what that Action's [`also` gets](./also.md#what-it-gets), plus `action`. Narrow on `action` when a Hook has several targets:
 
 ```typescript
-const log = defineHook(schema, adapter, {
-  when: "afterCommit",
-  appliesTo: ["book", "reschedule"],
-  run: (event) => {
+const log = defineHook(
+  schema,
+  adapter,
+  { when: "afterCommit", appliesTo: ["book", "reschedule"] },
+  (event) => {
     if (event.action === "reschedule") {
       console.log(`moved from ${event.previous.start} to ${event.booking.start}`);
     } else {
       console.log(`booked at ${event.booking.start}`);
     }
   },
-});
+);
 ```
 
 A Transition's event has `action: "transition"`.
@@ -114,4 +118,35 @@ A Transition's event has `action: "transition"`.
 
 `defineHook` takes the Adapter only to type `tx`; it never calls it. An in-transaction Hook fits only a scheduler over an Adapter with the same `tx`; an after-commit one fits any.
 
-In the Effect form, pass `hooks` to `layer`: `AppScheduler.layer({ adapter, hooks: [audit, confirm], schema })`. `run` stays a plain function there.
+In the Effect form, pass `hooks` to `layer`: `AppScheduler.layer({ adapter, hooks: [audit, confirm], schema })`. It takes these plain Hooks, and Effect-native ones.
+
+## Effect-native Hooks
+
+`defineHook` from `@fastijs/scheduler/effect` takes the same first three arguments. Its handler returns an Effect, so it can use your services without `runPromise`. Pass the handler directly, or an Effect that obtains stable services and returns it:
+
+```typescript
+import { Effect } from "effect";
+import { defineHook } from "@fastijs/scheduler/effect";
+
+const confirm = defineHook(
+  schema,
+  adapter,
+  { when: "afterCommit", appliesTo: ["book"] },
+  Effect.gen(function* () {
+    const mailer = yield* Mailer;
+    return ({ booking }) => mailer.send(booking.id);
+  }),
+);
+
+const logged = defineHook(
+  schema,
+  adapter,
+  { when: "afterCommit", appliesTo: ["book"] },
+  ({ booking }) => Effect.log(booking.id),
+);
+```
+
+- `layer` runs the outer Effect once per build, with the Layer's services. Its requirements and failures become the Layer's: `AppScheduler.layer({ …, hooks: [confirm] })` is a `Layer<AppScheduler, never, Mailer>`, so a missing `Mailer` is a type error where you provide it. A scoped setup is released with the Layer.
+- The handler runs on the write's fiber: it sees the caller's Clock, span and log annotations. It can't require a service: obtain services in the outer Effect.
+- In the transaction, the handler can't fail (handle your expected failures); a defect or a throw rolls the write back. After the commit, a typed failure, a defect or an interrupt is logged, and the next Hook still runs.
+- `createScheduler` takes plain Hooks only.
