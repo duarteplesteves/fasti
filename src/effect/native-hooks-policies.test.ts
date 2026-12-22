@@ -1032,8 +1032,8 @@ export function refused(): void {
   definePlainPolicy(
     schema,
     { appliesTo: ["book"], name: "unionCheck" },
-    // @ts-expect-error -- no union branch of `check` may be a Promise.
     (): Promise<null> | null =>
+      // @ts-expect-error -- no union branch of `check` may be a Promise.
       Math.random() > 0.5 ? null : Promise.resolve(null)
   );
 
