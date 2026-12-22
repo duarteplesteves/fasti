@@ -95,7 +95,9 @@ export function createScheduler<
   Tx,
   const P extends readonly AnyPlainPolicyOf<S>[] = readonly [],
 >(params: CreateSchedulerParams<S, Tx, P>): Scheduler<S, Tx, P> {
-  const native = [...(params.policies ?? []), ...(params.hooks ?? [])].some(
+  const { policies = [], hooks = [] } = params;
+
+  const native = [...policies, ...hooks].some(
     // Plain-JS callers can get past the types.
     (definition) => Predicate.hasProperty(definition, "form")
   );
@@ -106,7 +108,7 @@ export function createScheduler<
     );
   }
 
-  const { base, plugins } = bindActions<S, Tx>(params);
+  const { base, plugins } = bindActions<S, Tx>({ ...params, hooks, policies });
 
   const actions = {
     book: plain(base.book),

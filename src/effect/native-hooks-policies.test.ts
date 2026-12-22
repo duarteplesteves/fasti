@@ -219,13 +219,43 @@ describe("Effect-native Hooks and Policies", () => {
       >
     >();
 
+    const replaced: string[] = [];
+
     const { built, exit, sent } = await run((s) =>
-      Effect.all([s.book(slot), s.book({ ...slot, end: at(3), start: at(2) })])
+      Effect.all([
+        s.book(slot),
+        // The caller's own Mailer can't replace the one the Hook captured.
+        s.book({ ...slot, end: at(3), start: at(2) }).pipe(
+          Effect.provideService(Mailer, {
+            send: (id) =>
+              Effect.sync(() => {
+                replaced.push(id);
+              }),
+          })
+        ),
+      ])
     );
 
     assert(Exit.isSuccess(exit), "expected both bookings");
     expect(sent).toStrictEqual(exit.value.map((b) => b.id));
+    expect(replaced).toStrictEqual([]);
     expect(built.count).toBe(1);
+  });
+
+  it("infer the same Policy from `Effect.map` as from `Effect.gen`", () => {
+    const viaMap = definePolicy(
+      schema,
+      { appliesTo: ["book"], name: "creditLimit" },
+      Effect.map(
+        Effect.service(Credits),
+        (credits) =>
+          ({ resourceId }) =>
+            credits.remaining(resourceId)
+      ),
+      (_candidate, left) => (left > 0 ? null : { left })
+    );
+
+    expectTypeOf(viaMap).toEqualTypeOf(creditLimit);
   });
 
   it("refuse through `check` on a service's data, and report the waived detail under `relax`", async () => {
@@ -572,9 +602,11 @@ describe("Effect-native Hooks and Policies", () => {
       return Effect.gen(function* watchContext() {
         const annotations = yield* References.CurrentLogAnnotations;
         const mailer = yield* Effect.serviceOption(Mailer);
+        const span = yield* Effect.option(Effect.currentSpan);
 
         seen.push([
           label,
+          span._tag === "Some" ? span.value.name : null,
           (yield* Effect.clockWith((c) => c.currentTimeMillis)) ===
             frozen.epochMilliseconds,
           annotations["request"],
@@ -616,7 +648,8 @@ describe("Effect-native Hooks and Policies", () => {
         yield* TestClock.setTime(frozen.epochMilliseconds);
 
         return yield* Ctx.use((s) => s.book(slot)).pipe(
-          Effect.annotateLogs({ request: "r1" })
+          Effect.annotateLogs({ request: "r1" }),
+          Effect.withSpan("request")
         );
       }).pipe(
         Effect.provide(
@@ -636,9 +669,9 @@ describe("Effect-native Hooks and Policies", () => {
     assert(Exit.isSuccess(exit), "expected the booking");
     // No handler can reach a service it didn't capture at build time.
     expect(seen).toStrictEqual([
-      ["load", true, "r1", "None"],
-      ["inTransaction", true, "r1", "None"],
-      ["afterCommit", true, "r1", "None"],
+      ["load", "request", true, "r1", "None"],
+      ["inTransaction", "request", true, "r1", "None"],
+      ["afterCommit", "request", true, "r1", "None"],
     ]);
   });
 
@@ -767,6 +800,60 @@ describe("Effect-native Hooks and Policies", () => {
 
     expect(Exit.isSuccess(exit)).toBeTruthy();
     expect(interrupted).toBeTruthy();
+  });
+
+  it("commit and run the Hooks when a waiting `book` caller is interrupted", async () => {
+    const holding = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const after: string[] = [];
+    const fresh = memoryAdapter();
+
+    const hooks = [
+      defineHook(
+        schema,
+        adapter,
+        { appliesTo: ["book"], when: "inTransaction" },
+        () =>
+          Effect.promise(async () => {
+            holding.resolve(undefined);
+            await release.promise;
+          })
+      ),
+      defineHook(
+        schema,
+        adapter,
+        { appliesTo: ["book"], when: "afterCommit" },
+        ({ booking }) =>
+          Effect.sync(() => {
+            after.push(booking.id);
+          })
+      ),
+    ];
+
+    class Waiting extends Scheduler<Waiting, typeof schema, Tx>()(
+      "test/Waiting"
+    ) {}
+
+    const exit = await Effect.runPromiseExit(
+      Effect.gen(function* bookThenInterrupt() {
+        const fiber = yield* Effect.forkChild(Waiting.use((s) => s.book(slot)));
+
+        yield* Effect.promise(async () => {
+          await holding.promise;
+        });
+        yield* Fiber.interrupt(fiber);
+        release.resolve(undefined);
+      }).pipe(Effect.provide(Waiting.layer({ adapter: fresh, hooks, schema })))
+    );
+
+    expect(Exit.isSuccess(exit)).toBeTruthy();
+    await expect.poll(() => after).toHaveLength(1);
+    await expect(
+      fresh(schema).listBookings({
+        overlapping: { from: slot.start, to: slot.end },
+        resourceId: room,
+      })
+    ).resolves.toMatchObject([{ id: after[0] }]);
   });
 
   it("mix plain and native definitions in registration order", async () => {
@@ -940,6 +1027,30 @@ export function refused(): void {
     // @ts-expect-error -- a plain `load` can't return an Effect, even awaited.
     async () => await Promise.resolve(Effect.succeed(1)),
     () => null
+  );
+
+  definePlainPolicy(
+    schema,
+    { appliesTo: ["book"], name: "unionCheck" },
+    // @ts-expect-error -- no union branch of `check` may be a Promise.
+    (): Promise<null> | null =>
+      Math.random() > 0.5 ? null : Promise.resolve(null)
+  );
+
+  definePlainPolicy(
+    schema,
+    { appliesTo: ["book"], name: "unionLoad" },
+    // @ts-expect-error -- no union branch of a plain `load` may be an Effect.
+    () => (Math.random() > 0.5 ? 1 : Effect.succeed(1)),
+    () => null
+  );
+
+  definePlainPolicy(
+    schema,
+    { appliesTo: ["book"], name: "annotated" },
+    () => 1,
+    // @ts-expect-error -- `check`'s data comes from `load`, not its annotation.
+    (_candidate, data: string) => (data === "" ? null : { data })
   );
 
   // Nested Effects are ordinary data.

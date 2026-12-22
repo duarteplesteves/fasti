@@ -181,15 +181,19 @@ export function Scheduler<
         // Here, as before any build: duplicate names, and an Adapter that refuses the schema, throw at `layer(...)`.
         checkPolicyNames(schema, policies);
         const bound = adapter(schema);
+
         // SAFETY: only ever called with `schema`, which `bound` is bound to.
         // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- an Adapter is generic over the schema it binds.
-        const once = (() => bound) as unknown as Adapter<Tx, GroupsOf<S>>;
+        const boundAdapter = (() => bound) as unknown as Adapter<
+          Tx,
+          GroupsOf<S>
+        >;
 
         const layer = Layer.effect(
           Tag,
           Effect.gen(function* buildScheduler() {
             return makeScheduler<S, Tx, P>({
-              adapter: once,
+              adapter: boundAdapter,
               hooks: yield* Effect.forEach(hooks, (hook) => buildHook(hook)),
               policies: yield* Effect.forEach(policies, (policy) =>
                 buildPolicy(policy)

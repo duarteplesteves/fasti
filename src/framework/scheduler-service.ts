@@ -137,8 +137,8 @@ export type SchedulerService<
 export interface BoundParams<S extends AnySchema, Tx> {
   readonly schema: S;
   readonly adapter: Adapter<Tx, GroupsOf<S>>;
-  readonly policies?: readonly (AnyPlainPolicyOf<S> | BuiltEffectPolicy<S>)[];
-  readonly hooks?: readonly (AnyHookOf<S, Tx> | BuiltEffectHook)[];
+  readonly policies: readonly (AnyPlainPolicyOf<S> | BuiltEffectPolicy<S>)[];
+  readonly hooks: readonly (AnyHookOf<S, Tx> | BuiltEffectHook)[];
 }
 
 /**
@@ -168,9 +168,7 @@ export function checkPolicyNames(
 export function bindActions<S extends AnySchema, Tx>(
   registered: BoundParams<S, Tx>
 ) {
-  const { adapter, schema } = registered;
-  const policies = registered.policies ?? [];
-  const hooks = registered.hooks ?? [];
+  const { adapter, hooks, policies, schema } = registered;
 
   checkPolicyNames(schema, policies);
 

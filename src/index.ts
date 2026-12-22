@@ -132,14 +132,10 @@ export { definePolicy } from "./framework/policy.js";
 export { defineHook } from "./framework/hook.js";
 
 export type {
-  AnyHookOf,
-  Committed,
   DefineHookParams,
   Hook,
   HookEvent,
   HookEventOf,
-  HookTargets,
-  HookWhen,
 } from "./framework/hook.js";
 
 export { notice } from "./framework/notice.js";
