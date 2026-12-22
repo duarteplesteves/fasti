@@ -4,7 +4,7 @@ import type { ListBookingsQuery } from "../adapter/contract.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { Booking } from "./booking.js";
-import type { AdapterError, PolicyLoadError } from "./errors.js";
+import type { AdapterError, ErasedError, PolicyLoadError } from "./errors.js";
 import { checkPolicyTargets } from "./policy.js";
 import type {
   AnyPlainPolicyOf,
@@ -76,7 +76,9 @@ export interface BuiltEffectPolicy<S extends AnySchema> extends Omit<
   AnyEffectPolicyOf<S>,
   "make"
 > {
-  readonly load: (ctx: EffectLoadContext<S>) => Effect.Effect<unknown, unknown>;
+  readonly load: (
+    ctx: EffectLoadContext<S>
+  ) => Effect.Effect<unknown, ErasedError>;
 }
 
 /** A Policy's `check`, erased. */
@@ -197,6 +199,7 @@ export function definePolicy(
     appliesTo,
     check,
     form: "effect",
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
     make: Effect.isEffect(load) ? load : Effect.succeed(load),
     name,
   };
@@ -214,13 +217,17 @@ export function buildPolicy<S extends AnySchema>(
     return Effect.succeed(policy);
   }
 
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
   const { appliesTo, check, make, name } = policy;
 
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
   return Effect.map(make, (load) => ({
     appliesTo,
     check,
     form: "effect" as const,
-    load,
+    // SAFETY: `load` fails with this Policy's own error, which the registry erases; PolicyLoadError carries it as it came.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
+    load: load as BuiltEffectPolicy<S>["load"],
     name,
   }));
 }

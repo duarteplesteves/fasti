@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import type { Adapter, GroupsOf } from "../adapter/contract.js";
 import type { AnySchema } from "../schema/define-schema.js";
+import type { ErasedError } from "./errors.js";
 import { checkHookTargets } from "./hook.js";
 import type {
   AnyHookOf,
@@ -81,7 +82,7 @@ export interface BuiltEffectHook {
   readonly when: HookWhen;
   readonly appliesTo: HookTargets<AnySchema>;
   // oxlint-disable-next-line anti-slop/no-object-parameters -- the Action's event, typed where the Hook is written.
-  readonly run: (event: object) => Effect.Effect<void, unknown>;
+  readonly run: (event: object) => Effect.Effect<void, ErasedError>;
 }
 
 /**
@@ -154,6 +155,7 @@ export function defineHook(
   return {
     appliesTo,
     form: "effect",
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
     make: Effect.isEffect(run) ? run : Effect.succeed(run),
     when,
   };
@@ -173,6 +175,7 @@ export function buildHook<S extends AnySchema, Tx>(
 
   const { appliesTo, make, when } = hook;
 
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
   return Effect.map(make, (run): BuiltEffectHook => ({
     appliesTo,
     form: "effect",

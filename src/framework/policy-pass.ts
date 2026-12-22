@@ -7,7 +7,11 @@ import type { AnySchema } from "../schema/define-schema.js";
 import type { EffectReads } from "./effect-adapter.js";
 import type { BuiltEffectPolicy } from "./effect-policy.js";
 import { AdapterError } from "./errors.js";
-import type { PolicyLoadError, PolicyViolation } from "./errors.js";
+import type {
+  ErasedError,
+  PolicyLoadError,
+  PolicyViolation,
+} from "./errors.js";
 import type {
   AnyPlainPolicyOf,
   Candidate,
@@ -90,11 +94,7 @@ function promiseReads<S extends AnySchema>(
  *
  * @returns The failure as the Policy pass reports it.
  */
-function classifyLoadError(
-  policy: string,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- whatever the developer's `load` failed with.
-  error: unknown
-): LoadError {
+function classifyLoadError(policy: string, error: ErasedError): LoadError {
   return error instanceof AdapterError
     ? error
     : { _tag: "PolicyLoadError", error, policy };

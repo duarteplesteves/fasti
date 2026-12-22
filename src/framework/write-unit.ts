@@ -60,7 +60,7 @@ export type RunnableHook<S extends AnySchema, Tx> =
       readonly when: "afterCommit";
       readonly applies: (called: CalledTarget) => boolean;
       // oxlint-disable-next-line anti-slop/no-object-parameters -- as above.
-      readonly run: (event: object) => Effect.Effect<void, unknown>;
+      readonly run: (event: object) => Effect.Effect<void, ErasedError>;
     };
 
 /**

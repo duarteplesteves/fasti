@@ -1189,6 +1189,7 @@ describe("Effect form Hooks", () => {
 
       return [
         AppScheduler.layer({ adapter, hooks: [afterCommit], schema }),
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the refused call infers the registry, which holds `unknown`.
         AppScheduler.layer({
           adapter,
           // @ts-expect-error -- its `tx` is another Adapter's.

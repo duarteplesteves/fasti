@@ -194,8 +194,12 @@ export function Scheduler<
           Effect.gen(function* buildScheduler() {
             return makeScheduler<S, Tx, P>({
               adapter: boundAdapter,
-              hooks: yield* Effect.forEach(hooks, (hook) => buildHook(hook)),
+              hooks: yield* Effect.forEach(hooks, (hook) =>
+                // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
+                buildHook(hook)
+              ),
               policies: yield* Effect.forEach(policies, (policy) =>
+                // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
                 buildPolicy(policy)
               ),
               schema,
@@ -204,7 +208,7 @@ export function Scheduler<
         );
 
         // SAFETY: each `make` fails with and needs what BuildErrorsOf and RequirementsOf extract from its own type; the registry erases them.
-        // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- see above.
+        // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion, effecttsgo/any-unknown-in-error-context -- see above.
         return layer as unknown as SchedulerLayer<Self, P[number] | H[number]>;
       }
     };
