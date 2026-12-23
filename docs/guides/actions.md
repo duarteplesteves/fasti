@@ -224,6 +224,58 @@ const rules = await scheduler.availability.get({ resourceId: "room-1" });
 - A window can't cross midnight: use two rules.
 - A Booking must fit inside a single window: 12:00–14:00 doesn't fit 09:00–13:00 plus 13:00–17:00.
 
+## Diagnostics
+
+`onDiagnostic` tells you where a write spent its time, and whether it was saved when something after it failed. Set a default on the scheduler, or pass one as a write Action's second argument to use it for that call instead:
+
+```typescript
+const scheduler = createScheduler({ adapter, schema, onDiagnostic: (event) => appLog.debug(event) });
+
+await scheduler.book(params); // the scheduler's
+await scheduler.book(params, { onDiagnostic: (event) => requestLog.debug(event) }); // this one only
+```
+
+To add the timings to a request's one wide log event, capture its logger in the call:
+
+```typescript
+const log = useLogger(); // your request logger
+
+await scheduler.book(params, {
+  onDiagnostic(event) {
+    if (event.phase === "transaction") log.set({ fastiTransaction: event });
+    if (event.phase === "afterCommit") log.set({ fastiHookFailure: event });
+  },
+});
+```
+
+This keeps only the latest of each: collect them yourself if a request makes several writes.
+
+Every event has the `action` (`"book"`, `"blocks.create"`), a `phase` and an `outcome`:
+
+| `phase`            | When                                             | `outcome`                                      | Also carries                                                                 |
+| ------------------ | ------------------------------------------------ | ---------------------------------------------- | ---------------------------------------------------------------------------- |
+| `transactionEntry` | Each time the transaction starts running         | `entered`                                      | `callbackAttempt`, `elapsedMs`                                               |
+| `transaction`      | Once per attempt at the Resource Lock, when it's over | `committed`, `noOp`, `failed` or `rowChanged`  | `callbackCount`, `durationMs`, and `firstEntryMs` if it was ever entered     |
+| `afterCommit`      | Each time an after-commit [Hook](./hooks.md) fails | `failed`                                     | `callbackAttempt`, `failure`: `failure`, `defect` or `interrupt`              |
+
+Reading them:
+
+- **A high `firstEntryMs`** is time spent before the transaction could start: waiting for the Resource Lock, a pooled connection or the database. fasti can't tell which.
+- **`callbackCount` above 1** means the Adapter reran the transaction, e.g. after a deadlock.
+- **`rowChanged`** means an outside write changed the Booking or Block first. fasti reads it again and starts over, up to 3 times; `rowAttempt` numbers these, from 1. Only `reschedule`, `cancel`, `transition`, `blocks.update` and `blocks.delete` carry it.
+- **`noOp`** means there was nothing to change: a repeat `cancel`, or a Plugin's [`NoOp`](./plugins.md#actions).
+- **`afterCommit`** means the write is saved. Repair what the Hook missed; don't retry the write.
+
+`durationMs` includes reruns, but not after-commit Hooks. Reads, and writes refused before they ask for the Resource Lock, such as `InvalidParams`, report nothing.
+
+- **No private data.** Events never carry ids, Developer Fields, veto reasons or errors: an `AdapterError` still reaches you as the Action's result.
+- **Return at once.** fasti calls the handler without awaiting it, sometimes inside the transaction, so a slow one holds the Resource Lock. What it throws or rejects with is ignored.
+- **Best effort.** Events aren't stored or retried. For something that must not be lost, use [an outbox row](./hooks.md#when-it-must-never-be-lost).
+- **Without a handler**, only failed after-commit Hooks are logged, on the console.
+- **Passing an Action as a callback**, as in `list.map(scheduler.cancel)`, is a type error, since `map` passes the index second: write `list.map((params) => scheduler.cancel(params))`.
+
+In the Effect form, the same events go to [your `Logger`](./effect.md#diagnostics).
+
 ## Limits
 
 Work is bounded, and going over is `InvalidParams`, never a truncated list ([ADR 019](../adr/019-bounded-work-and-a-supported-date-range.md)):

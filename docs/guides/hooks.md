@@ -9,7 +9,7 @@ A Hook only observes: it can't change an Action's params, value or errors, or re
 | Good for            | Audit rows, outbox rows              | Emails, webhooks, cache busting     |
 | Gets `tx`           | Yes                                  | No: the transaction is gone         |
 | Runs                | Maybe more than once, on a retry     | Once, after the final commit        |
-| If it throws        | The whole write rolls back           | It's logged; the write stays saved  |
+| If it throws        | The whole write rolls back           | It's reported; the write stays saved |
 | The Action waits    | Yes, holding the Resource Lock       | Yes, with the lock released         |
 
 ## In the transaction
@@ -53,7 +53,8 @@ const confirm = defineHook(
 const scheduler = createScheduler({ adapter, hooks: [audit, confirm], schema });
 ```
 
-- A failure never changes the result: the write is already saved. It's logged at error level through Effect's logger (the console, or your own `Logger` in the Effect form), annotated with `action`, and the next Hook still runs.
+- A failure never changes the result: the write is already saved. It's reported once, and the next Hook still runs: to your [`onDiagnostic`](./actions.md#diagnostics) if you set one, else as an error on the console, or [your own `Logger`](./effect.md#diagnostics) in the Effect form.
+- The report says which Action it was and the kind of failure, never the error itself, which may hold your provider's data. To keep the details, catch the error in the Hook and log what is safe.
 - The Action waits for it, so a slow email provider slows `book`. In return, on a serverless platform it has finished before you respond, and a test knows when it's done.
 
 ### When it must never be lost

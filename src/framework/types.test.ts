@@ -30,6 +30,7 @@ import type {
   UpdateBlockError,
   UpdateBlockParams,
   Violation,
+  WriteOptions,
 } from "../index.js";
 import {
   availability,
@@ -949,5 +950,90 @@ describe("Policy types", () => {
       adapter: memoryAdapter(),
       schema: defaultSchema,
     });
+  });
+});
+
+describe("write options", () => {
+  const edgeSchema = defineSchema({
+    booking: {
+      statuses: { noShow: { blocking: false } },
+      transitions: { booked: ["noShow"] },
+    },
+    plugins: [availability(), blocks({ fields: {} })],
+  });
+
+  type S = typeof edgeSchema;
+
+  const id = mintBookingId();
+
+  /** Never called: the types of calls with options. */
+  function calls(
+    s: Scheduler<S, undefined, readonly []>,
+    options: WriteOptions
+  ) {
+    return {
+      also: s.book(
+        { ...base, also: () => ({ ok: true, value: 1 as const }) },
+        options
+      ),
+      create: s.blocks.create(base, options),
+      relaxed: s.book({ ...base, relax: ["availability"] }, options),
+      transition: s.transition({ from: "booked", id, to: "noShow" }, options),
+    };
+  }
+
+  /** Never called: the same calls without options. */
+  function bare(s: Scheduler<S, undefined, readonly []>) {
+    return {
+      also: s.book({
+        ...base,
+        also: () => ({ ok: true, value: 1 as const }),
+      }),
+      create: s.blocks.create(base),
+      relaxed: s.book({ ...base, relax: ["availability"] }),
+      transition: s.transition({ from: "booked", id, to: "noShow" }),
+    };
+  }
+
+  /** Type-checked only: never called. */
+  function refused(
+    s: Scheduler<S, undefined, readonly []>,
+    native: SchedulerService<S, undefined, readonly []>,
+    options: WriteOptions
+  ) {
+    return [
+      // @ts-expect-error -- a read takes no options.
+      s.findSlots(search, options),
+      // @ts-expect-error -- a Plugin's read takes no options.
+      s.availability.get({ resourceId: "staff-a" }, options),
+      // @ts-expect-error -- an Effect Action reports to the caller's Logger.
+      native.book(base, options),
+      // @ts-expect-error -- as above.
+      native.transition({ from: "booked", id, to: "noShow" }, options),
+      // @ts-expect-error -- as above.
+      native.blocks.create(base, options),
+      // @ts-expect-error -- options go after the params.
+      s.cancel({ id, ...options, onDiagnostic: () => {} }),
+      // @ts-expect-error -- `map` passes an index, which isn't options: wrap the call.
+      [{ id }].map(s.cancel),
+    ];
+  }
+
+  it("change nothing about what a plain write infers", () => {
+    type With = ReturnType<typeof calls>;
+
+    type Without = ReturnType<typeof bare>;
+
+    expectTypeOf<With["also"]>().toEqualTypeOf<Without["also"]>();
+    expectTypeOf<With["create"]>().toEqualTypeOf<Without["create"]>();
+    expectTypeOf<With["relaxed"]>().toEqualTypeOf<Without["relaxed"]>();
+    expectTypeOf<With["transition"]>().toEqualTypeOf<Without["transition"]>();
+    expectTypeOf<
+      Extract<Awaited<With["also"]>, { readonly ok: true }>["value"]["also"]
+    >().toEqualTypeOf<1>();
+  });
+
+  it("are refused on reads, on Effect Actions, and inside an Action's params", () => {
+    expectTypeOf(refused).toBeFunction();
   });
 });

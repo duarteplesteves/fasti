@@ -56,6 +56,12 @@ export type {
   Scheduler,
 } from "./framework/create-scheduler.js";
 
+export type {
+  Diagnostic,
+  DiagnosticHandler,
+  WriteOptions,
+} from "./framework/write-diagnostics.js";
+
 export { availability } from "./framework/plugins/availability.js";
 
 export type {

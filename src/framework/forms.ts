@@ -3,6 +3,7 @@ import type { Effect } from "effect";
 import type { Result } from "../core/result.js";
 import type { Vetoed } from "./errors.js";
 import type { PolicyErrorOf, Violation, WithWaived } from "./policy.js";
+import type { WriteOptions } from "./write-diagnostics.js";
 
 /** The two forms of every Action (ADR 010): Effect, or a Promise of a {@link Result}. */
 export type Form = "effect" | "plain";
@@ -18,6 +19,11 @@ export type AlsoFn<F extends Form, Ctx, A, E, R> = [Ctx] extends [never]
   : F extends "effect"
     ? (ctx: Ctx) => Effect.Effect<A, E, R>
     : (ctx: Ctx) => Result<A, E> | Promise<Result<A, E>>;
+
+/** What a write Action takes after its params: {@link WriteOptions} in the plain form, nothing in the Effect form. */
+export type WriteArgs<F extends Form> = F extends "plain"
+  ? [options?: WriteOptions]
+  : [];
 
 /** The value with `also: A` added: on objects merged, on void wrapped; a repeat cancel never carries it. */
 export type WithAlso<V, A> = V extends { readonly alreadyCancelled: true }
@@ -35,9 +41,10 @@ export type ReadAction<F extends Form, P, V, E> = (
 /** An Action that writes, without Policies. The overload with `also` comes first: TypeScript resolves overloads in order. */
 interface UnpolicedWriteAction<F extends Form, P, Ctx, V, E> {
   <A, AE, R = never>(
-    params: P & { readonly also: AlsoFn<F, Ctx, A, AE, R> }
+    params: P & { readonly also: AlsoFn<F, Ctx, A, AE, R> },
+    ...args: WriteArgs<F>
   ): Run<F, WithAlso<V, A>, E | Vetoed<AE>, R>;
-  (params: P): Run<F, V, E, never>;
+  (params: P, ...args: WriteArgs<F>): Run<F, V, E, never>;
 }
 
 /** An Action that writes, checked by Policies whose Violations are `W`: generic over `relax`, so one signature per `also` overload. */
@@ -59,7 +66,8 @@ export interface PolicedWriteAction<
       /** Skip these Policies: they still run, and come back as `waived` when broken. */
       readonly relax?: X;
       readonly also: AlsoFn<F, Ctx, A, AE, R>;
-    }
+    },
+    ...args: WriteArgs<F>
   ): Run<
     F,
     WithAlso<WithWaived<V, W, X>, A>,
@@ -70,7 +78,8 @@ export interface PolicedWriteAction<
     params: P & {
       /** Skip these Policies: they still run, and come back as `waived` when broken. */
       readonly relax?: X;
-    }
+    },
+    ...args: WriteArgs<F>
   ): Run<F, WithWaived<V, W, X>, E | PolicyErrorOf<W, X>, never>;
 }
 

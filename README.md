@@ -188,7 +188,7 @@ Every write Action goes through the same steps. This is `book`:
  │ 5. `also`: your own writes for this call           refused → Vetoed, rolled back
  │ 6. In-transaction Hooks                            throw → rolled back
  └ commit ──────────────────────────────────────────────────────────────────────────
-   7. After-commit Hooks, e.g. a confirmation email   fail → logged, Booking kept
+   7. After-commit Hooks, e.g. a confirmation email   fail → reported, Booking kept
    → { ok: true, value: booking }
 ```
 

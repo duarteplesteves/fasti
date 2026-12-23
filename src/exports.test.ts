@@ -173,6 +173,18 @@ describe("package export surface", () => {
     expectTypeOf<root.DeleteBlockAlso<NoKeys>>().toHaveProperty("previous");
   });
 
+  it("index.js exports the diagnostics types, free of Effect", () => {
+    expectTypeOf<root.DiagnosticHandler>().toEqualTypeOf<
+      (event: root.Diagnostic) => void
+    >();
+    expectTypeOf<root.WriteOptions>().toEqualTypeOf<{
+      readonly onDiagnostic?: root.DiagnosticHandler;
+    }>();
+    expectTypeOf<root.Diagnostic["phase"]>().toEqualTypeOf<
+      "transactionEntry" | "transaction" | "afterCommit"
+    >();
+  });
+
   it("the package's only runtime dependency is effect (ADR 012)", () => {
     expect(pkg.dependencies).toStrictEqual({ effect: "^4.1" });
   });

@@ -149,6 +149,7 @@ class AppScheduler extends Scheduler<
 >()("test/NativeAppScheduler") {}
 
 interface LogEntry {
+  readonly failure: unknown;
   readonly logLevel: string;
   readonly cause: Cause.Cause<unknown>;
 }
@@ -156,9 +157,12 @@ interface LogEntry {
 /** A Logger layer, in place of the default one, that records each entry into `into`. */
 function capturing(into: LogEntry[]) {
   return Logger.layer([
-    Logger.make(({ cause, logLevel }) => {
+    Logger.make(({ cause, fiber, logLevel }) => {
       into.push({
         cause,
+        failure: fiber.getRef(References.CurrentLogAnnotations)[
+          "fasti.failure"
+        ],
         logLevel,
       });
     }),
@@ -656,7 +660,13 @@ describe("Effect-native Hooks and Policies", () => {
       "Error",
       "Error",
     ]);
-    expect(Cause.hasInterrupts(logs[2]?.cause ?? Cause.empty)).toBeTruthy();
+    // Only the kind of failure is logged, never the error.
+    expect(logs.map((l) => l.failure)).toStrictEqual([
+      "failure",
+      "defect",
+      "interrupt",
+    ]);
+    expect(logs.every((l) => l.cause.reasons.length === 0)).toBeTruthy();
   });
 
   it("pass the caller's Clock and log annotations to `load` and both Hook phases, but keep the Layer's services", async () => {

@@ -70,3 +70,7 @@ Building the Framework in checkpoint 4 settled two details:
   `layer` then accepts only an Adapter with that `Tx`. This breaks every existing Effect-form declaration, which must add the third argument.
 - **Rejected: `Tx = unknown` as a default.** It would keep existing declarations compiling, but `tx` in an Effect-form `also` would be `unknown`, and every developer would cast it. A typed `tx` is the point of `also`, so we accept the break.
 - **`also` in the Effect form is a full Effect.** Its requirements join the Action's (`Effect<V, E, R>`), and the Adapter lift runs each unit of work with the caller's services. Its `now` comes from those services' `Clock`, so `TestClock` controls it.
+
+## Amendment (2026-12-23): plain write Actions take options (#277)
+
+A plain write Action takes a second argument, `{ onDiagnostic }`, that the Effect form doesn't have. The params stay the same in both forms. An Effect caller already chooses its `Logger` per call, through its context; a plain caller has no context to choose one in. Options never reach a Plugin, Policy, Hook, `also` or Adapter (ADR 017's amendment of the same day).

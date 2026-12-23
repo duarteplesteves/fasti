@@ -21,12 +21,13 @@ import type {
   SlotConflict,
   StatusMismatch,
 } from "./errors.js";
-import { lockedById, retry } from "./lock-by-id.js";
-import type { Retry } from "./lock-by-id.js";
+import { lockedById } from "./lock-by-id.js";
 import { checkOverlap, conflictsAt } from "./occupancy.js";
 import type { ConflictOf } from "./occupancy.js";
 import { applicable, enforcePolicies, parseRelax } from "./policy-pass.js";
 import type { UnparsedRelax } from "./policy-pass.js";
+import { retry } from "./row-retry.js";
+import type { Retry } from "./row-retry.js";
 import type { ActionContext } from "./scheduler-service.js";
 import type {
   AlsoContext,

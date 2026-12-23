@@ -69,3 +69,12 @@ We choose option 3.
 - **The plain form is unchanged**: it owns no resources (ADR 010), so its callers await their promises before they disconnect.
 - **Negative:** a Layer provided per request now holds that request until its writes settle.
 - **Rejected:** a `drain` the host calls, since forgetting it is unsafe and it repeats what Scope does; an opt-in option, since the default would stay unsafe; and forking units into the Scope (`forkScoped`, `FiberSet`), since closing it interrupts them, which loses the Hooks again (#229).
+
+## Amendment (2026-12-23): Write Actions report diagnostics, and a failed Hook's error stays private (#277)
+
+- **A failed after-commit Hook is reported without its error.** The report has the `action` and the kind of failure (`failure`, `defect` or `interrupt`). Before, the whole cause went to the logger, and it could hold a provider's data. This replaces what the amendment of 2026-11-20 logs. A Hook that wants its error logged catches it.
+- **One report, in one place.** The Effect form logs it to the caller's `Logger`, as before. The plain form gives it to `onDiagnostic`, from `createScheduler` or the call, and logs it on the console only when there is neither.
+- **The same channel reports each transaction**: every entry, then one summary with its times, attempts and outcome. The outcome is read from the Resource Lock's own exit, because work that succeeded may still fail to commit. `writeUnit` reports for built-in and Plugin writes alike.
+- **Reports only observe.** They carry no ids, Developer Fields or errors, and a broken handler or Logger can't change the write.
+- **Negative:** whoever read the provider's error from the log no longer finds it there.
+- **Rejected:** a scheduler-wide handler alone, since one call couldn't pick its own; and `scheduler.withDiagnostics(handler)`, which adds a second scheduler concept and a reserved Plugin name.

@@ -16,9 +16,8 @@ import type {
   StatusMismatch,
   Vetoed,
 } from "./errors.js";
-import type { AlsoFn, Form, Run, WithAlso } from "./forms.js";
-import { lockedById, retry } from "./lock-by-id.js";
-import type { Retry } from "./lock-by-id.js";
+import type { AlsoFn, Form, Run, WithAlso, WriteArgs } from "./forms.js";
+import { lockedById } from "./lock-by-id.js";
 import { checkOverlap, conflictsAt } from "./occupancy.js";
 import type { ConflictOf } from "./occupancy.js";
 import { applicable, enforcePolicies, parseRelax } from "./policy-pass.js";
@@ -31,6 +30,8 @@ import type {
   ViolationFor,
   WithWaived,
 } from "./policy.js";
+import { retry } from "./row-retry.js";
+import type { Retry } from "./row-retry.js";
 import type { ActionContext } from "./scheduler-service.js";
 import type {
   AlsoContext,
@@ -89,7 +90,8 @@ export interface TransitionAction<F extends Form, S extends AnySchema, Tx, P> {
     params: EdgeParams<S, Fr, To> &
       RelaxParam<X> & {
         readonly also: AlsoFn<F, ChangeAlso<S, Tx>, A, AE, R>;
-      }
+      },
+    ...args: WriteArgs<F>
   ): Run<
     F,
     WithAlso<WithWaived<Booking<S>, EdgeViolation<S, P, Fr, To>, X>, A>,
@@ -104,7 +106,8 @@ export interface TransitionAction<F extends Form, S extends AnySchema, Tx, P> {
     const To extends Extract<TransitionEdge<S>, { readonly from: Fr }>["to"],
     const X extends RelaxOf<EdgeViolation<S, P, Fr, To>> = undefined,
   >(
-    params: EdgeParams<S, Fr, To> & RelaxParam<X>
+    params: EdgeParams<S, Fr, To> & RelaxParam<X>,
+    ...args: WriteArgs<F>
   ): Run<
     F,
     WithWaived<Booking<S>, EdgeViolation<S, P, Fr, To>, X>,
