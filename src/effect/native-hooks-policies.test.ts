@@ -1014,6 +1014,22 @@ export function refused(): void {
     () => Effect.void
   );
 
+  definePlainHook(
+    schema,
+    adapter,
+    { appliesTo: ["book"], when: "afterCommit" },
+    // @ts-expect-error -- a plain Hook cannot return a Promise of an Effect.
+    async () => await Promise.resolve(Effect.void)
+  );
+
+  definePlainHook(
+    schema,
+    adapter,
+    { appliesTo: ["book"], when: "inTransaction" },
+    // @ts-expect-error -- observers return void, not a decision.
+    () => false
+  );
+
   definePlainPolicy(
     schema,
     { appliesTo: ["book"], name: "asyncCheck" },

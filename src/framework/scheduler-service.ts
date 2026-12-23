@@ -11,8 +11,6 @@ import { cancel } from "./cancel.js";
 import type { CancelError, CancelParams, CancelValue } from "./cancel.js";
 import { liftAdapter } from "./effect-adapter.js";
 import type { EffectAdapter } from "./effect-adapter.js";
-import type { BuiltEffectHook } from "./effect-hook.js";
-import type { BuiltEffectPolicy } from "./effect-policy.js";
 import { findFirstSlot } from "./find-first-slot.js";
 import type {
   FindFirstSlotAction,
@@ -21,7 +19,6 @@ import type {
 import { findSlots } from "./find-slots.js";
 import type { FindSlotsAction, FindSlotsParams } from "./find-slots.js";
 import type { Form, PolicedWriteAction, WriteAction } from "./forms.js";
-import type { AnyHookOf } from "./hook.js";
 import type { BusySource } from "./occupancy.js";
 import {
   pluginActions,
@@ -30,19 +27,12 @@ import {
   pluginPolicies,
 } from "./plugin.js";
 import type { PluginActionsOf } from "./plugin.js";
-import { appPolicy } from "./policy-pass.js";
 import type { RunnablePolicy } from "./policy-pass.js";
-import type {
-  AnyPlainPolicyOf,
-  AnyPolicyOf,
-  LoadErrorFor,
-  ViolationFor,
-} from "./policy.js";
+import type { AnyPolicyOf, LoadErrorFor, ViolationFor } from "./policy.js";
 import { reschedule } from "./reschedule.js";
 import type { RescheduleError, RescheduleParams } from "./reschedule.js";
 import { transition } from "./transition.js";
 import type { TransitionAction, TransitionParams } from "./transition.js";
-import { appHook } from "./write-unit.js";
 import type { RunnableHook } from "./write-unit.js";
 
 /** What every Action runs with. */
@@ -133,60 +123,51 @@ export type SchedulerService<
   P extends readonly AnyPolicyOf<S>[],
 > = SchedulerActions<S, Tx, P, "effect">;
 
-/** What the Actions bind to: plain definitions, or Effect-native ones their Layer has already built. */
-export interface BoundParams<S extends AnySchema, Tx> {
-  readonly schema: S;
-  readonly adapter: Adapter<Tx, GroupsOf<S>>;
-  readonly policies: readonly (AnyPlainPolicyOf<S> | BuiltEffectPolicy<S>)[];
-  readonly hooks: readonly (AnyHookOf<S, Tx> | BuiltEffectHook)[];
-}
-
 /**
- * Throws on duplicate Policy names, across the installed Plugins' and the app's: plain-JS callers can get past UniqueNames and InstallablePlugins.
+ * Validate Policy names and bind the Adapter eagerly, before any Layer setup.
+ *
+ * @returns A function that completes the Action context with the app's runnable Hooks and Policies.
  */
-export function checkPolicyNames(
-  schema: AnySchema,
+export function prepareScheduler<S extends AnySchema, Tx>(
+  schema: S,
+  adapter: Adapter<Tx, GroupsOf<S>>,
   policies: readonly { readonly name: string }[]
-): void {
-  const names = [...pluginPolicies(schema.plugins), ...policies].map(
-    (p) => p.name
-  );
-
+) {
+  const first = pluginPolicies<S>(schema.plugins);
+  const names = [...first, ...policies].map((p) => p.name);
   const duplicate = names.find((n, i) => names.indexOf(n) !== i);
 
   if (duplicate !== undefined) {
     throw new Error(`fasti: two Policies are named ${duplicate}`);
   }
+
+  const lifted = liftAdapter(adapter(schema));
+  const pluginRuns = pluginHooks<S, Tx>(schema.plugins, lifted);
+  const busy = pluginBusy(schema.plugins);
+  const codec = statusCodec(schema);
+
+  return (
+    hooks: readonly RunnableHook<S, Tx>[],
+    appPolicies: readonly RunnablePolicy<S>[]
+  ): ActionContext<S, Tx> => ({
+    adapter: lifted,
+    busy,
+    codec,
+    hooks: [...pluginRuns, ...hooks],
+    pluginPolicies: first,
+    policies: appPolicies,
+    schema,
+  });
 }
 
 /**
- * The Actions bound to a schema, an Adapter and Policies, Effect form, before either form types them: the built-ins in `base`, each installed Plugin's in `plugins` by name.
- * Throws on duplicate Policy names, across the Plugins' and the app's.
+ * Bind both scheduler forms to the same runnable definitions.
  *
- * @returns The bound Actions: `base` for the built-ins, `plugins` by Plugin name.
+ * @returns The built-in Actions and the installed Plugins' Actions by name.
  */
 export function bindActions<S extends AnySchema, Tx>(
-  registered: BoundParams<S, Tx>
+  ctx: ActionContext<S, Tx>
 ) {
-  const { adapter, hooks, policies, schema } = registered;
-
-  checkPolicyNames(schema, policies);
-
-  const lifted = liftAdapter(adapter(schema));
-
-  const ctx: ActionContext<S, Tx> = {
-    adapter: lifted,
-    codec: statusCodec(schema),
-    busy: pluginBusy(schema.plugins),
-    hooks: [
-      ...pluginHooks<S, Tx>(schema.plugins, lifted),
-      ...hooks.map((hook) => appHook<S, Tx>(hook)),
-    ],
-    pluginPolicies: pluginPolicies<S>(schema.plugins),
-    policies: policies.map((policy) => appPolicy(policy)),
-    schema,
-  };
-
   const base = {
     book: (params: BookParams<S>) => book(ctx, params),
     cancel: (params: CancelParams<S>) => cancel(ctx, params),
@@ -202,7 +183,7 @@ export function bindActions<S extends AnySchema, Tx>(
 }
 
 /**
- * Bind the Actions to a schema, an Adapter and Policies, Effect form, typed by the Policies tuple `P`. Throws on duplicate Policy names, across the Plugins' and the app's.
+ * Bind the Effect form, typed by the Policies tuple P.
  *
  * @returns The scheduler in Effect form.
  */
@@ -210,8 +191,8 @@ export function makeScheduler<
   S extends AnySchema,
   Tx,
   P extends readonly AnyPolicyOf<S>[],
->(registered: BoundParams<S, Tx>): SchedulerActions<S, Tx, P, "effect"> {
-  const { base, plugins } = bindActions<S, Tx>(registered);
+>(ctx: ActionContext<S, Tx>): SchedulerActions<S, Tx, P, "effect"> {
+  const { base, plugins } = bindActions(ctx);
 
   // Plugin names never take a scheduler key (defineSchema checks), so nothing here is overwritten.
   // SAFETY: each Action takes an optional Effect-form `also` and merges its value as WithAlso describes.

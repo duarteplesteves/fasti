@@ -6,10 +6,12 @@ import type { AnySchema } from "../schema/define-schema.js";
 import type { PolicyNamesOf } from "../schema/table.js";
 import type { ErasedError } from "./errors.js";
 import type { AnyHookOf } from "./hook.js";
+import { appPolicy } from "./policy-pass.js";
 import type { AnyPlainPolicyOf, UniqueNames } from "./policy.js";
 import { exitToResult } from "./promise-crossing.js";
-import { bindActions } from "./scheduler-service.js";
+import { bindActions, prepareScheduler } from "./scheduler-service.js";
 import type { SchedulerActions } from "./scheduler-service.js";
+import { appHook } from "./write-unit.js";
 
 /** Params of {@link createScheduler}. */
 export interface CreateSchedulerParams<
@@ -108,7 +110,11 @@ export function createScheduler<
     );
   }
 
-  const { base, plugins } = bindActions<S, Tx>({ ...params, hooks, policies });
+  const context = prepareScheduler(params.schema, params.adapter, policies);
+
+  const { base, plugins } = bindActions(
+    context(hooks.map(appHook<S, Tx>), policies.map(appPolicy<S>))
+  );
 
   const actions = {
     book: plain(base.book),

@@ -786,6 +786,17 @@ describe("Effect form Policies", () => {
     expectTypeOf(BareScheduler.layer).toBeCallableWith({ adapter, schema });
   });
 
+  it("binds the Adapter at registration, not on each Layer build", async () => {
+    const params = { adapter: memoryAdapter(), schema };
+    const bind = vi.spyOn(params, "adapter");
+    const live = AppScheduler.layer(params);
+    expect(bind).toHaveBeenCalledExactlyOnceWith(schema);
+
+    await Effect.runPromise(Effect.provide(AppScheduler, live));
+    await Effect.runPromise(Effect.provide(AppScheduler, live));
+    expect(bind).toHaveBeenCalledOnce();
+  });
+
   it("still refuses duplicate Policy names on layer", () => {
     class TwiceScheduler extends Scheduler<
       TwiceScheduler,

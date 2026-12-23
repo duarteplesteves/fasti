@@ -6,7 +6,6 @@ import type { AnySchema } from "../schema/define-schema.js";
 import type { BookAlso } from "./book.js";
 import type { ChangeAlso } from "./booking.js";
 import type { Fill, Written } from "./plugin.js";
-import type { PlainResult } from "./result-guards.js";
 import { checkEdgeTargets, matchesTarget, writeActionNames } from "./target.js";
 import type { CalledTarget, HookTarget, WriteNamesOf } from "./target.js";
 
@@ -185,38 +184,28 @@ export function defineHook<
   Tx,
   const A extends HookTargets<S>,
   const W extends HookWhen,
-  Ret,
 >(
   schema: S,
   _adapter: Adapter<Tx, GroupsOf<S>>,
   params: DefineHookParams<S, A, W>,
-  run: (event: HookEventOf<S, Tx, A, W>) => Ret & PlainResult<Ret>
-): Hook<S, Tx, A, W>;
-export function defineHook(
-  schema: AnySchema,
-  // oxlint-disable-next-line anti-slop/no-object-parameters -- only typed `tx` in the overloads; never called.
-  _adapter: object,
-  {
-    appliesTo,
-    when,
-  }: DefineHookParams<AnySchema, HookTargets<AnySchema>, HookWhen>,
-  run: (event: never) => void | Promise<void>
-): DefineHookParams<AnySchema, HookTargets<AnySchema>, HookWhen> & {
-  readonly run: (event: never) => void | Promise<void>;
-} {
+  run: (event: HookEventOf<S, Tx, A, W>) => void | Promise<void>
+): Hook<S, Tx, A, W> {
+  const { appliesTo, when } = params;
   checkHookTargets(schema, appliesTo);
 
   return { appliesTo, run, when };
 }
 
 /**
- * Whether a Hook with targets `appliesTo` runs on a call to `called`.
+ * Match a registered Hook against writes.
  *
- * @returns `true` when the Hook runs on `called`.
+ * @returns The predicate shared by plain and Effect-native Hooks.
  */
-export function hookApplies(
-  { appliesTo }: { readonly appliesTo: HookTargets<AnySchema> },
-  called: CalledTarget
-): boolean {
-  return appliesTo === "*" || appliesTo.some((t) => matchesTarget(t, called));
+export function hookApplies({
+  appliesTo,
+}: {
+  readonly appliesTo: HookTargets<AnySchema>;
+}): (called: CalledTarget) => boolean {
+  return (called) =>
+    appliesTo === "*" || appliesTo.some((t) => matchesTarget(t, called));
 }

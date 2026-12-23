@@ -4,7 +4,10 @@ import type { ListBookingsQuery } from "../adapter/contract.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { Booking } from "./booking.js";
-import type { AdapterError, ErasedError, PolicyLoadError } from "./errors.js";
+import { AdapterError } from "./errors.js";
+import type { PolicyLoadError } from "./errors.js";
+import { appPolicy } from "./policy-pass.js";
+import type { RunnablePolicy } from "./policy-pass.js";
 import { checkPolicyTargets } from "./policy.js";
 import type {
   AnyPlainPolicyOf,
@@ -58,34 +61,25 @@ export interface EffectPolicy<
 }
 
 /** Any Effect-native Policy over `S`, as the registry holds it. */
-export interface AnyEffectPolicyOf<S extends AnySchema> {
+export interface AnyEffectPolicyOf<
+  S extends AnySchema,
+  LE = unknown,
+  BE = unknown,
+  R = unknown,
+> {
   readonly form: "effect";
   readonly name: string;
   readonly appliesTo: readonly PolicyTarget<S>[];
-  readonly make: Effect.Effect<
-    (ctx: EffectLoadContext<S>) => Effect.Effect<unknown, unknown>,
-    unknown,
-    unknown
-  >;
+  readonly make: Effect.Effect<EffectLoad<S, unknown, LE>, BE, R>;
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `D`, opaque to the registry.
   readonly check: (candidate: never, data: never) => unknown;
-}
-
-/** An Effect-native Policy once its Layer has built it: `load` is ready to run. */
-export interface BuiltEffectPolicy<S extends AnySchema> extends Omit<
-  AnyEffectPolicyOf<S>,
-  "make"
-> {
-  readonly load: (
-    ctx: EffectLoadContext<S>
-  ) => Effect.Effect<unknown, ErasedError>;
 }
 
 /** A Policy's `check`, erased. */
 type ErasedCheck = AnyEffectPolicyOf<AnySchema>["check"];
 
 /** An Effect-native `load`, erased. */
-type ErasedLoad = BuiltEffectPolicy<AnySchema>["load"];
+type ErasedLoad = EffectLoad<AnySchema, unknown, unknown>;
 
 /** The `PolicyLoadError` Policy `P` can fail with: its name, and what its `load` fails with besides `AdapterError`; `never` for a plain Policy, or one whose `load` fails only with `AdapterError`. */
 export type LoadErrorOf<P> = P extends {
@@ -206,28 +200,32 @@ export function definePolicy(
 }
 
 /**
- * Build a Policy for its Layer: an Effect-native one's `make` runs once, with the Layer's services; a plain one passes through.
+ * Build a runnable Policy. Native loaders get only the two public reads, and non-Adapter failures carry the Policy name.
  *
- * @returns An Effect of the Policy, ready to bind; it fails as `make` does.
+ * @returns The runnable Policy, failing only if setup fails.
  */
-export function buildPolicy<S extends AnySchema>(
-  policy: AnyPlainPolicyOf<S> | AnyEffectPolicyOf<S>
-): Effect.Effect<AnyPlainPolicyOf<S> | BuiltEffectPolicy<S>, unknown, unknown> {
+export function buildPolicy<S extends AnySchema, LE, BE, R>(
+  policy: AnyPlainPolicyOf<S> | AnyEffectPolicyOf<S, LE, BE, R>
+): Effect.Effect<RunnablePolicy<S>, BE, R> {
   if (policy.form !== "effect") {
-    return Effect.succeed(policy);
+    return Effect.succeed(appPolicy(policy));
   }
 
-  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
-  const { appliesTo, check, make, name } = policy;
+  const { appliesTo, check, name } = policy;
 
-  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
-  return Effect.map(make, (load) => ({
+  return Effect.map(policy.make, (load): RunnablePolicy<S> => ({
     appliesTo,
     check,
-    form: "effect" as const,
-    // SAFETY: `load` fails with this Policy's own error, which the registry erases; PolicyLoadError carries it as it came.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
-    load: load as BuiltEffectPolicy<S>["load"],
+    load: ({ getBooking, listBookings }, ctx) =>
+      Effect.suspend(() =>
+        load({ ...ctx, reads: { getBooking, listBookings } })
+      ).pipe(
+        Effect.mapError((failure) =>
+          failure instanceof AdapterError
+            ? failure
+            : { _tag: "PolicyLoadError" as const, error: failure, policy: name }
+        )
+      ),
     name,
   }));
 }

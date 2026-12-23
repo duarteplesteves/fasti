@@ -4,7 +4,6 @@ import type { ResourceIdOf } from "../adapter/records.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { ChangeAlso } from "./booking.js";
 import type { EffectLocked } from "./effect-adapter.js";
-import type { BuiltEffectHook } from "./effect-hook.js";
 import type { AdapterError, ErasedError, Vetoed } from "./errors.js";
 import { hookApplies } from "./hook.js";
 import type { AnyHookOf, Committed, HookEvent } from "./hook.js";
@@ -64,37 +63,14 @@ export type RunnableHook<S extends AnySchema, Tx> =
     };
 
 /**
- * An app Hook as `writeUnit` runs it. A plain one's throw or rejection is a defect. An Effect-native one runs on the unit's fiber; a
- * synchronous throw is a defect.
+ * A plain Hook's throw or rejection is a defect.
  *
  * @returns The Hook in the form `writeUnit` runs.
  */
 export function appHook<S extends AnySchema, Tx>(
-  hook: AnyHookOf<S, Tx> | BuiltEffectHook
+  hook: AnyHookOf<S, Tx>
 ): RunnableHook<S, Tx> {
-  function applies(called: CalledTarget): boolean {
-    return hookApplies(hook, called);
-  }
-
-  if (hook.form === "effect") {
-    const { run } = hook;
-
-    return hook.when === "inTransaction"
-      ? {
-          applies,
-          // Its type fails with `never`, so only a plain-JS caller's failure gets here: a defect, which rolls the unit back.
-          run: (event, locked) =>
-            Effect.orDie(
-              Effect.suspend(() => run({ ...event, tx: locked.tx }))
-            ),
-          when: hook.when,
-        }
-      : {
-          applies,
-          run: (event) => Effect.suspend(() => run(event)),
-          when: hook.when,
-        };
-  }
+  const applies = hookApplies(hook);
 
   if (hook.when === "inTransaction") {
     return {

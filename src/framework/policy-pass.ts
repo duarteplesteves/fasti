@@ -5,10 +5,8 @@ import { checked } from "../core/result.js";
 import type { InvalidParams, Result } from "../core/result.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { EffectReads } from "./effect-adapter.js";
-import type { BuiltEffectPolicy } from "./effect-policy.js";
-import { AdapterError } from "./errors.js";
 import type {
-  ErasedError,
+  AdapterError,
   PolicyLoadError,
   PolicyViolation,
 } from "./errors.js";
@@ -90,42 +88,14 @@ function promiseReads<S extends AnySchema>(
 }
 
 /**
- * An Effect-native `load`'s failure: an `AdapterError` stays one; anything else is that Policy's `PolicyLoadError`.
- *
- * @returns The failure as the Policy pass reports it.
- */
-function classifyLoadError(policy: string, error: ErasedError): LoadError {
-  return error instanceof AdapterError
-    ? error
-    : { _tag: "PolicyLoadError", error, policy };
-}
-
-/**
- * An app Policy as the Policy pass runs it. A plain `load` runs as a Promise on fasti's reads: a rejection with `AdapterError` is that
- * failure, any other a defect. An Effect-native `load` runs on the caller's fiber with only the two public reads; a throw is a defect.
+ * Run a plain Policy on fasti's reads. An AdapterError rejection stays a failure; any other rejection is a defect.
  *
  * @returns The Policy in the form the Policy pass runs.
  */
 export function appPolicy<S extends AnySchema>(
-  policy: AnyPlainPolicyOf<S> | BuiltEffectPolicy<S>
+  policy: AnyPlainPolicyOf<S>
 ): RunnablePolicy<S> {
-  const { appliesTo, check, name } = policy;
-
-  if (policy.form === "effect") {
-    const { load } = policy;
-
-    return {
-      appliesTo,
-      check,
-      load: ({ getBooking, listBookings }, ctx) =>
-        Effect.suspend(() =>
-          load({ ...ctx, reads: { getBooking, listBookings } })
-        ).pipe(Effect.mapError((failure) => classifyLoadError(name, failure))),
-      name,
-    };
-  }
-
-  const { load } = policy;
+  const { appliesTo, check, load, name } = policy;
 
   return {
     appliesTo,

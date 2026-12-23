@@ -4,11 +4,16 @@ import type { Scope } from "effect";
 import type { Adapter, GroupsOf } from "../adapter/contract.js";
 import { buildHook } from "../framework/effect-hook.js";
 import type { AnyEffectHookOf } from "../framework/effect-hook.js";
+import type { AnyEffectPolicyOf } from "../framework/effect-policy.js";
 import { buildPolicy } from "../framework/effect-policy.js";
 import type { AnyHookOf } from "../framework/hook.js";
-import type { AnyPolicyOf, UniqueNames } from "../framework/policy.js";
+import type {
+  AnyPlainPolicyOf,
+  AnyPolicyOf,
+  UniqueNames,
+} from "../framework/policy.js";
 import {
-  checkPolicyNames,
+  prepareScheduler,
   makeScheduler,
 } from "../framework/scheduler-service.js";
 import type { SchedulerService } from "../framework/scheduler-service.js";
@@ -175,41 +180,43 @@ export function Scheduler<
         params: LayerParams<S, Tx, P, H>
       ): SchedulerLayer<Self, P[number] | H[number]> {
         const { adapter, schema } = params;
-        const policies: readonly AnyPolicyOf<S>[] = params.policies ?? [];
-        const hooks: readonly AnyLayerHook<S, Tx>[] = params.hooks ?? [];
 
-        // Here, as before any build: duplicate names, and an Adapter that refuses the schema, throw at `layer(...)`.
-        checkPolicyNames(schema, policies);
-        const bound = adapter(schema);
+        type Definitions = P[number] | H[number];
 
-        // SAFETY: only ever called with `schema`, which `bound` is bound to.
-        // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- an Adapter is generic over the schema it binds.
-        const boundAdapter = (() => bound) as unknown as Adapter<
-          Tx,
-          GroupsOf<S>
-        >;
+        type E = BuildErrorsOf<Definitions>;
 
-        const layer = Layer.effect(
+        type R = RequirementsOf<Definitions>;
+
+        // SAFETY: every setup contributes its own error and services to these unions; plain definitions contribute neither.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry forgets individual tuple members.
+        const { hooks = [], policies = [] } = params as {
+          readonly hooks?: readonly (
+            | AnyHookOf<S, Tx>
+            | AnyEffectHookOf<S, Tx, E, R>
+          )[];
+          readonly policies?: readonly (
+            | AnyPlainPolicyOf<S>
+            | AnyEffectPolicyOf<S, unknown, E, R>
+          )[];
+        };
+
+        const context = prepareScheduler(schema, adapter, policies);
+
+        return Layer.effect(
           Tag,
           Effect.gen(function* buildScheduler() {
-            return makeScheduler<S, Tx, P>({
-              adapter: boundAdapter,
-              hooks: yield* Effect.forEach(hooks, (hook) =>
-                // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
-                buildHook(hook)
-              ),
-              policies: yield* Effect.forEach(policies, (policy) =>
-                // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
-                buildPolicy(policy)
-              ),
-              schema,
-            });
+            const runnableHooks = yield* Effect.forEach(hooks, buildHook);
+
+            const runnablePolicies = yield* Effect.forEach(
+              policies,
+              buildPolicy
+            );
+
+            return makeScheduler<S, Tx, P>(
+              context(runnableHooks, runnablePolicies)
+            );
           })
         );
-
-        // SAFETY: each `make` fails with and needs what BuildErrorsOf and RequirementsOf extract from its own type; the registry erases them.
-        // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion, effecttsgo/any-unknown-in-error-context -- see above.
-        return layer as unknown as SchedulerLayer<Self, P[number] | H[number]>;
       }
     };
   };

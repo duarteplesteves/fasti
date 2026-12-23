@@ -2,8 +2,7 @@
 import type { Effect } from "effect";
 
 /** Any Effect. */
-// oxlint-disable-next-line typescript/no-explicit-any -- any Effect, whatever its channels.
-type AnyEffect = Effect.Effect<any, any, any>;
+type AnyEffect = Effect.Effect<unknown, unknown, unknown>;
 
 /** `R`, unless it is, or awaits to, an Effect (in any union branch): then `never`, so a plain function can't return one. Nested data isn't inspected. */
 export type PlainResult<R> = [Extract<Awaited<R>, AnyEffect>] extends [never]

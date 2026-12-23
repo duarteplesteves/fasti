@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import type { Adapter, GroupsOf } from "../adapter/contract.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { ErasedError } from "./errors.js";
-import { checkHookTargets } from "./hook.js";
+import { checkHookTargets, hookApplies } from "./hook.js";
 import type {
   AnyHookOf,
   Committed,
@@ -13,6 +13,8 @@ import type {
   HookTargets,
   HookWhen,
 } from "./hook.js";
+import { appHook } from "./write-unit.js";
+import type { RunnableHook } from "./write-unit.js";
 
 /** An in-transaction handler: it must handle its expected failures, since a failure would have to roll the write back. A defect does. */
 export type InTransactionHandler<Event> = (event: Event) => Effect.Effect<void>;
@@ -54,16 +56,17 @@ type Bivariant<Ev, E> = {
 }["handle"];
 
 /** Any Effect-native Hook over `S` and `Tx`, as the registry holds it. */
-export type AnyEffectHookOf<S extends AnySchema, Tx> =
+export type AnyEffectHookOf<
+  S extends AnySchema,
+  Tx,
+  BE = unknown,
+  R = unknown,
+> =
   | {
       readonly form: "effect";
       readonly when: "inTransaction";
       readonly appliesTo: HookTargets<S>;
-      readonly make: Effect.Effect<
-        Bivariant<HookEvent<S, Tx>, never>,
-        unknown,
-        unknown
-      >;
+      readonly make: Effect.Effect<Bivariant<HookEvent<S, Tx>, never>, BE, R>;
     }
   | {
       readonly form: "effect";
@@ -71,19 +74,10 @@ export type AnyEffectHookOf<S extends AnySchema, Tx> =
       readonly appliesTo: HookTargets<S>;
       readonly make: Effect.Effect<
         Bivariant<Committed<HookEvent<S, Tx>>, unknown>,
-        unknown,
-        unknown
+        BE,
+        R
       >;
     };
-
-/** An Effect-native Hook once its Layer has built it: `run` is ready to run. */
-export interface BuiltEffectHook {
-  readonly form: "effect";
-  readonly when: HookWhen;
-  readonly appliesTo: HookTargets<AnySchema>;
-  // oxlint-disable-next-line anti-slop/no-object-parameters -- the Action's event, typed where the Hook is written.
-  readonly run: (event: object) => Effect.Effect<void, ErasedError>;
-}
 
 /**
  * Define an Effect-native Hook whose handler is built by an Effect: it runs once per Layer build, with the Layer's services, and returns the
@@ -147,7 +141,8 @@ export function defineHook(
   }: DefineHookParams<AnySchema, HookTargets<AnySchema>, HookWhen>,
   // oxlint-disable-next-line anti-slop/no-object-parameters -- a handler, or an Effect building one, typed in the overloads.
   run: object
-): Omit<BuiltEffectHook, "run"> & {
+): DefineHookParams<AnySchema, HookTargets<AnySchema>, HookWhen> & {
+  readonly form: "effect";
   readonly make: Effect.Effect<unknown, unknown, unknown>;
 } {
   checkHookTargets(schema, appliesTo);
@@ -162,26 +157,44 @@ export function defineHook(
 }
 
 /**
- * Build a Hook for its Layer: an Effect-native one's `make` runs once, with the Layer's services; a plain one passes through.
+ * Build a runnable Hook, preserving its phase and running its handler on the unit's fiber.
  *
- * @returns An Effect of the Hook, ready to bind; it fails as `make` does.
+ * @returns The runnable Hook, failing only if setup fails.
  */
-export function buildHook<S extends AnySchema, Tx>(
-  hook: AnyHookOf<S, Tx> | AnyEffectHookOf<S, Tx>
-): Effect.Effect<AnyHookOf<S, Tx> | BuiltEffectHook, unknown, unknown> {
+export function buildHook<S extends AnySchema, Tx, BE, R>(
+  hook: AnyHookOf<S, Tx> | AnyEffectHookOf<S, Tx, BE, R>
+): Effect.Effect<RunnableHook<S, Tx>, BE, R> {
   if (hook.form !== "effect") {
-    return Effect.succeed(hook);
+    return Effect.succeed(appHook(hook));
   }
 
-  const { appliesTo, make, when } = hook;
+  const applies = hookApplies(hook);
 
-  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
-  return Effect.map(make, (run): BuiltEffectHook => ({
-    appliesTo,
-    form: "effect",
-    // SAFETY: the handler was typed against this Hook's event, which `writeUnit` passes it.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases each Hook's event.
-    run: run as BuiltEffectHook["run"],
-    when,
-  }));
+  if (hook.when === "inTransaction") {
+    return Effect.map(hook.make, (run): RunnableHook<S, Tx> => ({
+      applies,
+      // A plain-JS handler can still fail: treat that as a defect and roll back.
+      run: (event, locked) =>
+        Effect.orDie(
+          Effect.suspend(() =>
+            // SAFETY: writeUnit passes the matching Action's event without its transaction.
+            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
+            run({ ...event, tx: locked.tx } as HookEvent<S, Tx>)
+          )
+        ),
+      when: hook.when,
+    }));
+  }
+
+  return Effect.map(hook.make, (run): RunnableHook<S, Tx> => {
+    // SAFETY: writeUnit passes the matching committed event and logs every failure without inspecting its type.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
+    const observe = run as AfterCommitHandler<object, ErasedError>;
+
+    return {
+      applies,
+      run: (event) => Effect.suspend(() => observe(event)),
+      when: hook.when,
+    };
+  });
 }
