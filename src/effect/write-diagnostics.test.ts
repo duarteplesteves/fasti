@@ -540,9 +540,7 @@ describe("a Plugin's own failure tagged `Retry`", () => {
     ) {}
 
     const exit = await Effect.runPromiseExit(
-      Lookalike.use((s) =>
-        Effect.flip(s.lookalike.add({ resourceId: room }))
-      ).pipe(
+      Lookalike.use((s) => s.lookalike.add({ resourceId: room })).pipe(
         Effect.provide(
           Layer.mergeAll(
             Lookalike.layer({ adapter: memoryAdapter(), schema: withPlugin }),
@@ -553,7 +551,7 @@ describe("a Plugin's own failure tagged `Retry`", () => {
       )
     );
 
-    expect(exit).toStrictEqual(Exit.succeed({ _tag: "Retry" }));
+    expect(exit).toStrictEqual(Exit.fail({ _tag: "Retry" }));
     expect(logs.map((l) => l.annotations["fasti.outcome"])).toStrictEqual([
       "entered",
       "failed",
