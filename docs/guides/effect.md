@@ -112,7 +112,7 @@ A failure of `creditLimit`'s `load` other than `AdapterError` fails `book` as `P
 
 ## Interruption
 
-Interrupting the fiber doesn't cancel a unit of work already running in the Adapter: it finishes, then commits or rolls back. After a commit, its after-commit [Hooks](./hooks.md) run in the background, until the Layer is released.
+Interrupting the fiber doesn't cancel a unit of work already running in the Adapter: it finishes, then commits or rolls back. After a commit, its after-commit [Hooks](./hooks.md) run in the background, and [releasing the Layer](#shutdown) waits for them.
 
 ## Shutdown
 

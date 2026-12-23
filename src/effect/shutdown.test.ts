@@ -71,6 +71,15 @@ function barrier() {
   };
 }
 
+/** `params` with an `also` that holds at `gate`, the Booking already written, then Vetoes. */
+function vetoing(params: typeof slot, gate: ReturnType<typeof barrier>) {
+  return {
+    ...params,
+    also: () =>
+      Effect.andThen(Effect.promise(gate.hold), Effect.fail("no" as const)),
+  };
+}
+
 /** Does nothing: a unit or Hook nobody holds. */
 async function pass(): Promise<void> {
   await Promise.resolve();
@@ -113,7 +122,7 @@ function recording(
 }
 
 /**
- * A scheduler Layer whose after-commit Hook sends through a scoped Mailer, over a fresh database, recording what happens in order.
+ * A scheduler Layer whose after-commit Hook has a scoped setup and sends through a scoped Mailer, over a fresh database, recording what happens in order.
  * `inUnit` runs under the Resource Lock before the work, `inHook` in the Mailer before the send; `wrap` goes around the Adapter.
  */
 function app({
@@ -136,6 +145,12 @@ function app({
     { appliesTo: ["book", "blocks.create", "notes.add"], when: "afterCommit" },
     Effect.gen(function* makeConfirm() {
       const mailer = yield* Mailer;
+
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          events.push("hook released");
+        })
+      );
 
       return ({ action }) => mailer.send(action);
     })
@@ -231,6 +246,7 @@ describe("releasing the Scheduler Layer", () => {
       "shutdown started",
       "committed",
       "sent book",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -259,6 +275,7 @@ describe("releasing the Scheduler Layer", () => {
 
     expect(host.events.slice(4)).toStrictEqual([
       "sent book",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -266,17 +283,10 @@ describe("releasing the Scheduler Layer", () => {
 
   it("waits for rollback without running after-commit Hooks or failing shutdown", async () => {
     const unit = barrier();
-
-    const host = app({
-      inUnit: async () => {
-        await unit.hold();
-        throw new Error("connection lost");
-      },
-    });
-
+    const host = app();
     const { close, scheduler } = await build(host);
 
-    await abandon(host, scheduler.book(slot), unit.reached);
+    await abandon(host, scheduler.book(vetoing(slot, unit)), unit.reached);
     const closed = close();
 
     await turn();
@@ -288,6 +298,7 @@ describe("releasing the Scheduler Layer", () => {
       "caller interrupted",
       "shutdown started",
       "rolled back",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -297,17 +308,10 @@ describe("releasing the Scheduler Layer", () => {
   it("waits for every admitted unit even when another unit fails or finishes", async () => {
     const [first, last, failing] = [barrier(), barrier(), barrier()];
     const sends = [first, last];
-    let failNext = false;
 
     const host = app({
       inHook: async () => {
         await sends.shift()?.hold();
-      },
-      inUnit: async () => {
-        if (failNext) {
-          await failing.hold();
-          throw new Error("connection lost");
-        }
       },
     });
 
@@ -315,10 +319,9 @@ describe("releasing the Scheduler Layer", () => {
 
     await abandon(host, scheduler.book(slot), first.reached);
     await abandon(host, scheduler.book(later), last.reached);
-    failNext = true;
     await abandon(
       host,
-      scheduler.book({ ...slot, end: at(5), start: at(4) }),
+      scheduler.book(vetoing({ ...slot, end: at(5), start: at(4) }, failing)),
       failing.reached
     );
 
@@ -338,8 +341,9 @@ describe("releasing the Scheduler Layer", () => {
     last.release();
     await closed;
 
-    expect(host.events.slice(-3)).toStrictEqual([
+    expect(host.events.slice(-4)).toStrictEqual([
       "sent book",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -378,6 +382,7 @@ describe("releasing the Scheduler Layer", () => {
       "caller interrupted",
       "shutdown started",
       "sent book",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -438,6 +443,7 @@ describe("releasing the Scheduler Layer", () => {
       "unit started",
       "shutdown started",
       "rolled back",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -459,6 +465,7 @@ describe("releasing the Scheduler Layer", () => {
       "shutdown started",
       "committed",
       "sent blocks.create",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -483,6 +490,7 @@ describe("releasing the Scheduler Layer", () => {
     expect(host.events.slice(2)).toStrictEqual([
       "shutdown started",
       "rolled back",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -534,6 +542,7 @@ describe("releasing the Scheduler Layer", () => {
       "shutdown started",
       "committed",
       "sent book",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -553,6 +562,7 @@ describe("releasing the Scheduler Layer", () => {
       "unit started",
       "caller interrupted",
       "shutdown started",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -560,10 +570,11 @@ describe("releasing the Scheduler Layer", () => {
     unit.release();
     await busy.close();
 
-    expect(host.events.slice(5)).toStrictEqual([
+    expect(host.events.slice(6)).toStrictEqual([
       "shutdown started",
       "committed",
       "sent book",
+      "hook released",
       "mailer released",
       "shutdown finished",
     ]);
@@ -594,6 +605,7 @@ describe("releasing the Scheduler Layer", () => {
       "unit started",
       "committed",
       "sent book",
+      "hook released",
       "mailer released",
       "database disconnected",
     ]);
@@ -637,6 +649,7 @@ describe("releasing the Scheduler Layer", () => {
       "caller interrupted",
       "committed",
       "sent book",
+      "hook released",
       "mailer released",
       "database disconnected",
     ]);
