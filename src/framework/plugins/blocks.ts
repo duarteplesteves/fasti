@@ -15,8 +15,6 @@ import { uuidV7 } from "../booking-id.js";
 import { fieldPatch, fieldValues, floorMs } from "../booking.js";
 import type { FieldValue, FieldsParam, FieldsPatch } from "../booking.js";
 import type { AdapterError, SlotConflict, Vetoed } from "../errors.js";
-import { retry, retryChanged } from "../lock-by-id.js";
-import type { Retry } from "../lock-by-id.js";
 import { definePlugin } from "../plugin.js";
 import type {
   Lock,
@@ -26,6 +24,8 @@ import type {
   Unit,
   Written,
 } from "../plugin.js";
+import { retry, retryChanged } from "../row-retry.js";
+import type { Retry } from "../row-retry.js";
 import type { Outcome } from "../write-unit.js";
 
 /** The Block table over Developer Fields `F`: timed, and, as in `0.6`, no database default on `id` (I8). */

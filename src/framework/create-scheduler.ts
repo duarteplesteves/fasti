@@ -11,6 +11,8 @@ import type { AnyPlainPolicyOf, UniqueNames } from "./policy.js";
 import { exitToResult } from "./promise-crossing.js";
 import { bindActions, prepareScheduler } from "./scheduler-service.js";
 import type { SchedulerActions } from "./scheduler-service.js";
+import { PlainHandler } from "./write-diagnostics.js";
+import type { DiagnosticHandler, WriteOptions } from "./write-diagnostics.js";
 import { appHook } from "./write-unit.js";
 
 /** Params of {@link createScheduler}. */
@@ -27,6 +29,8 @@ export interface CreateSchedulerParams<
   readonly policies?: P & UniqueNames<P, PolicyNamesOf<S["plugins"][number]>>;
   /** The Hooks from `defineHook`, run in this order on every write they apply to; leave out for none. */
   readonly hooks?: readonly AnyHookOf<S, NoInfer<Tx>>[];
+  /** Gets every write's diagnostics, unless the call passes its own; leave out to log only failed after-commit Hooks, on the console. */
+  readonly onDiagnostic?: DiagnosticHandler;
 }
 
 /** The Actions, plain form: no Effect in sight; expected failures are values, defects reject. */
@@ -70,15 +74,24 @@ function effectParams<P>(params: P): P {
 }
 
 /**
- * `action` in plain form: runs its Effect, with a plain `also` swapped in, and maps the Exit.
+ * `action` in plain form: runs its Effect, with a plain `also` swapped in, and maps the Exit. Its diagnostics go to the call's handler, or else to `fallback`.
  *
  * @returns The plain-form Action, resolving to a `Result`.
  */
 function plain<P, A, E>(
-  action: (params: P) => Effect.Effect<A, E>
-): (params: P) => Promise<Result<A, E>> {
-  return async (params) =>
-    exitToResult(await Effect.runPromiseExit(action(effectParams(params))));
+  action: (params: P) => Effect.Effect<A, E>,
+  fallback: DiagnosticHandler | null
+): (params: P, options?: WriteOptions) => Promise<Result<A, E>> {
+  return async (params, options) =>
+    exitToResult(
+      await Effect.runPromiseExit(
+        Effect.provideService(
+          action(effectParams(params)),
+          PlainHandler,
+          options?.onDiagnostic ?? fallback
+        )
+      )
+    );
 }
 
 /**
@@ -97,7 +110,7 @@ export function createScheduler<
   Tx,
   const P extends readonly AnyPlainPolicyOf<S>[] = readonly [],
 >(params: CreateSchedulerParams<S, Tx, P>): Scheduler<S, Tx, P> {
-  const { policies = [], hooks = [] } = params;
+  const { policies = [], hooks = [], onDiagnostic = null } = params;
 
   const native = [...policies, ...hooks].some(
     // Plain-JS callers can get past the types.
@@ -117,12 +130,12 @@ export function createScheduler<
   );
 
   const actions = {
-    book: plain(base.book),
-    cancel: plain(base.cancel),
-    findSlots: plain(base.findSlots),
-    findFirstSlot: plain(base.findFirstSlot),
-    reschedule: plain(base.reschedule),
-    transition: plain(base.transition),
+    book: plain(base.book, onDiagnostic),
+    cancel: plain(base.cancel, onDiagnostic),
+    findSlots: plain(base.findSlots, onDiagnostic),
+    findFirstSlot: plain(base.findFirstSlot, onDiagnostic),
+    reschedule: plain(base.reschedule, onDiagnostic),
+    transition: plain(base.transition, onDiagnostic),
     ...Object.fromEntries(
       Object.entries(plugins).map(([name, group]) => [
         name,
@@ -130,7 +143,7 @@ export function createScheduler<
           // A plain `also` runs as an Effect that needs no services.
           Object.entries(group).map(([action, run]) => [
             action,
-            plain(run<never>),
+            plain(run<never>, onDiagnostic),
           ])
         ),
       ])

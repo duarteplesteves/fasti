@@ -517,9 +517,8 @@ describe("the Promise face crossing (R2)", () => {
 
     expect(exit).toMatchObject({ _tag: "Success", value: { text: "hi" } });
     expect(logs).toMatchObject([{ action: "notes.add", logLevel: "Error" }]);
-    expect(Cause.pretty(logs[0]?.cause ?? Cause.empty)).toContain(
-      "mail server down"
-    );
+    // The thrown error may hold a provider's data, so it isn't logged.
+    expect(logs[0]?.cause).toStrictEqual(Cause.empty);
   });
 });
 

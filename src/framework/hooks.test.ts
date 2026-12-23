@@ -1,3 +1,5 @@
+import { inspect } from "node:util";
+
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import type { Adapter } from "../adapter/contract.js";
@@ -327,7 +329,10 @@ describe("Hook failures", () => {
     expect(booking.status).toBe("booked");
     expect(booking).not.toHaveProperty("also");
     expect(second).toHaveBeenCalledOnce();
-    expect(String(logged.mock.calls)).toContain("mail server down");
+    // The Hook's error may hold a provider's data, so only the failure's kind is logged.
+    expect(inspect(logged.mock.calls)).toMatch(
+      /^(?!.*mail server down).*an after-commit Hook failed/su
+    );
   });
 });
 

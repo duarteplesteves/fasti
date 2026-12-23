@@ -1032,9 +1032,8 @@ describe("Effect form Hooks", () => {
     expect(exit.value).toMatchObject({ status: "booked" });
     expect(second).toHaveBeenCalledOnce();
     expect(logs).toMatchObject([{ action: "book", logLevel: "Error" }]);
-    expect(Cause.pretty(logs[0]?.cause ?? Cause.empty)).toContain(
-      "mail server down"
-    );
+    // The thrown error may hold a provider's data, so it isn't logged.
+    expect(logs[0]?.cause).toStrictEqual(Cause.empty);
   });
 
   it("still finish when the caller is interrupted during an after-commit Hook", async () => {

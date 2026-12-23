@@ -25,6 +25,8 @@ definePolicy(schema, { name: "maxFourPerDay", appliesTo: ["book"] }, countToday,
 - An after-commit Hook that interrupts itself is now logged like a failure; the next Hook runs and the Action succeeds. It used to fail the Action, though the write was saved.
 - Releasing the Effect form's Layer now waits for the writes still running on it and their after-commit Hooks, and refuses new ones ([Shutdown](./effect.md#shutdown)). It used to release your Hooks' services under them. If you provide the Layer per request, an `Effect.timeout` on an Action still stops at its deadline, but the request then waits for the write. Provide the Layer at application scope to let writes outlive requests.
 - A scheduler taken out of its Layer, as in `const scheduler = await Effect.runPromise(Effect.provide(AppScheduler, live))`, can no longer write: every write dies before it takes the Resource Lock, because `Effect.provide` has already released the Layer. Keep the Layer open with `ManagedRuntime.make(live)`.
+- A failed after-commit Hook is still logged at error level, but without the error it failed with, which could hold your provider's data. The entry has the `action` and the kind of failure (`fasti.failure`). If you read the error from the log, catch it in the Hook and log what you need. See [Diagnostics](./actions.md#diagnostics).
+- A plain write Action takes an optional second argument, so passing one straight to `map`, as in `list.map(scheduler.cancel)`, is now a type error. Write `list.map((params) => scheduler.cancel(params))`.
 
 ## From `0.6`
 

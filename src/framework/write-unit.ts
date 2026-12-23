@@ -1,4 +1,12 @@
-import { Clock, Effect, Fiber, pipe } from "effect";
+import {
+  Cause,
+  Clock,
+  Effect,
+  Exit,
+  Fiber,
+  Result as EffectResult,
+  pipe,
+} from "effect";
 
 import type { ResourceIdOf } from "../adapter/records.js";
 import type { AnySchema } from "../schema/define-schema.js";
@@ -7,8 +15,11 @@ import type { EffectLocked } from "./effect-adapter.js";
 import type { AdapterError, ErasedError, Vetoed } from "./errors.js";
 import { hookApplies } from "./hook.js";
 import type { AnyHookOf, Committed, HookEvent } from "./hook.js";
+import { RowAttempt, isRetry } from "./row-retry.js";
 import type { ActionContext } from "./scheduler-service.js";
 import type { CalledTarget } from "./target.js";
+import { failureKind, report } from "./write-diagnostics.js";
+import type { Diagnostic } from "./write-diagnostics.js";
 
 /** What a write unit did. Done: run `also` with `context`. NoOp: skip `also` (a repeat cancel; a no-op update still returns Done, by ADR 015). */
 export type Outcome<V, C> =
@@ -44,7 +55,7 @@ export interface WriteSite<S extends AnySchema> {
   readonly resourceId: ResourceIdOf<S>;
 }
 
-/** A Hook as `writeUnit` runs it, app or Plugin: `event` is the Action's Done context with `action` and `now`. In the transaction it can't fail; after the commit its failure is logged. */
+/** A Hook as `writeUnit` runs it, app or Plugin: `event` is the Action's Done context with `action` and `now`. In the transaction it can't fail; after the commit its failure is reported. */
 export type RunnableHook<S extends AnySchema, Tx> =
   | {
       readonly when: "inTransaction";
@@ -120,8 +131,52 @@ function calledTarget(
   return { from: previous.status, to: booking.status };
 }
 
+/** What the Resource Lock resolves with: the {@link Outcome}'s tag, the Action's value, and the after-commit Hooks to run once the unit has committed. */
+interface CompletedUnit<V> {
+  readonly _tag: Outcome<unknown, unknown>["_tag"];
+  readonly value: V;
+  readonly afterCommit: Effect.Effect<void>;
+}
+
+/** How a transaction can end. */
+type TransactionOutcome = Extract<
+  Diagnostic,
+  { readonly phase: "transaction" }
+>["outcome"];
+
 /**
- * Run `work` under the Resource Lock, then `also` and the in-transaction Hooks on the same unit when something changed, then the after-commit Hooks: the one place `also` and Hooks run (ADR 015, ADR 017).
+ * How the unit ended, from the Exit of the Resource Lock itself: work that succeeded may still fail to commit.
+ *
+ * @returns The outcome to report.
+ */
+function transactionOutcome(
+  exit: Exit.Exit<CompletedUnit<unknown>, unknown>
+): TransactionOutcome {
+  if (Exit.isSuccess(exit)) {
+    return exit.value._tag === "Done" ? "committed" : "noOp";
+  }
+
+  const found = Cause.findError(exit.cause);
+
+  return EffectResult.isSuccess(found) && isRetry(found.success)
+    ? "rowChanged"
+    : "failed";
+}
+
+/**
+ * Milliseconds since `startedAt`, on the caller's Clock.
+ *
+ * @returns An Effect of the elapsed time.
+ */
+function msSince(startedAt: bigint): Effect.Effect<number> {
+  return Effect.map(
+    Clock.currentTimeNanos,
+    (now) => Number(now - startedAt) / 1e6
+  );
+}
+
+/**
+ * Run `work` under the Resource Lock, then `also` and the in-transaction Hooks on the same unit when something changed, then the after-commit Hooks: the one place `also` and Hooks run (ADR 015, ADR 017), and the one place a write reports its {@link Diagnostic}s.
  *
  * @returns An Effect of `work`'s value, with `also`'s value merged in when one ran; it fails with `work`'s failure, `Vetoed` or `AdapterError`.
  */
@@ -134,73 +189,136 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
   ) => Effect.Effect<Outcome<V, C>, E>,
   also: EffectAlso<C, Tx, R> | undefined
 ): WriteEffect<V, E, R> {
-  const unit = ctx.adapter.withResourceLock(site.resourceId, (locked) =>
-    Effect.gen(function* writeUnitRun() {
-      // Read once, first: the work, `also` and the Hooks see the same `now`.
-      const now = Temporal.Instant.fromEpochMilliseconds(
-        yield* Clock.currentTimeMillis
-      );
+  const detached = Effect.gen(function* writeUnitObserved() {
+    yield* ctx.admitWrite;
 
-      const outcome = yield* work(locked, now);
+    const rowAttempt = yield* RowAttempt;
 
-      if (outcome._tag === "NoOp") {
-        return { afterCommit: Effect.void, value: outcome.value };
-      }
+    const common = {
+      action: site.action,
+      ...(rowAttempt !== null && { rowAttempt }),
+    };
 
-      const value =
-        also === undefined
-          ? outcome.value
-          : yield* also({ ...outcome.context, now, tx: locked.tx }).pipe(
-              // A failure fails the unit, so the Adapter rolls fasti's write back.
-              Effect.mapError((reason): Vetoed<unknown> => ({
-                _tag: "Vetoed",
-                reason,
-              })),
-              Effect.map((alsoValue) =>
-                outcome.value === undefined
-                  ? { also: alsoValue }
-                  : { ...outcome.value, also: alsoValue }
-              )
-            );
+    const startedAt = yield* Clock.currentTimeNanos;
+    let callbackCount = 0;
+    let firstEntryMs: number | undefined;
 
-      const called = calledTarget(site.action, outcome.context);
-      // The Plugins' Hooks come first in ctx.hooks.
-      const applying = ctx.hooks.filter((hook) => hook.applies(called));
+    const unit = ctx.adapter.withResourceLock(site.resourceId, (locked) =>
+      Effect.gen(function* writeUnitRun() {
+        // Read once, first: the work, `also` and the Hooks see the same `now`.
+        const now = Temporal.Instant.fromEpochMilliseconds(
+          yield* Clock.currentTimeMillis
+        );
 
-      // Each Action's Done context is its `also` context without `tx`/`now`: with these, its HookEvent minus `tx`.
-      const event = { ...outcome.context, action: site.action, now };
+        const elapsedMs = yield* msSince(startedAt);
 
-      // A throw is a defect: it rolls the unit back, and the Action rejects with it.
-      yield* pipe(
-        applying,
-        Effect.forEach((hook) =>
-          hook.when === "inTransaction" ? hook.run(event, locked) : Effect.void
-        )
-      );
+        callbackCount += 1;
+        firstEntryMs ??= elapsedMs;
 
-      // Built here, run once the unit has committed: a failure is logged, and the next Hook still runs.
-      const afterCommit = pipe(
-        applying,
-        Effect.forEach((hook) =>
-          hook.when === "afterCommit"
-            ? hook.run(event).pipe(
-                // A failure, defect or self-interrupt: the unit runs detached, so a caller's interrupt never gets here.
-                Effect.catchCause((cause) =>
-                  Effect.logError("fasti: an after-commit Hook failed", cause)
+        // By value: a rerun counts up before the committed attempt's Hooks run.
+        const callbackAttempt = callbackCount;
+
+        yield* report({
+          ...common,
+          callbackAttempt,
+          elapsedMs,
+          outcome: "entered",
+          phase: "transactionEntry",
+        });
+
+        const outcome = yield* work(locked, now);
+
+        if (outcome._tag === "NoOp") {
+          return {
+            _tag: "NoOp",
+            afterCommit: Effect.void,
+            value: outcome.value,
+          } as const;
+        }
+
+        const value =
+          also === undefined
+            ? outcome.value
+            : yield* also({ ...outcome.context, now, tx: locked.tx }).pipe(
+                // A failure fails the unit, so the Adapter rolls fasti's write back.
+                Effect.mapError((reason): Vetoed<unknown> => ({
+                  _tag: "Vetoed",
+                  reason,
+                })),
+                Effect.map((alsoValue) =>
+                  outcome.value === undefined
+                    ? { also: alsoValue }
+                    : { ...outcome.value, also: alsoValue }
                 )
-              )
-            : Effect.void
-        ),
-        Effect.annotateLogs({ action: site.action })
-      );
+              );
 
-      return { afterCommit, value };
-    })
-  );
+        const called = calledTarget(site.action, outcome.context);
+        // The Plugins' Hooks come first in ctx.hooks.
+        const applying = ctx.hooks.filter((hook) => hook.applies(called));
 
-  return ctx.admitWrite.pipe(
-    Effect.andThen(unit),
-    Effect.flatMap(({ afterCommit, value }) => Effect.as(afterCommit, value)),
+        // Each Action's Done context is its `also` context without `tx`/`now`: with these, its HookEvent minus `tx`.
+        const event = { ...outcome.context, action: site.action, now };
+
+        // A throw is a defect: it rolls the unit back, and the Action rejects with it.
+        yield* pipe(
+          applying,
+          Effect.forEach((hook) =>
+            hook.when === "inTransaction"
+              ? hook.run(event, locked)
+              : Effect.void
+          )
+        );
+
+        // Built here, run once the unit has committed: a failure is reported, and the next Hook still runs.
+        const afterCommit = pipe(
+          applying,
+          Effect.forEach((hook) =>
+            hook.when === "afterCommit"
+              ? hook.run(event).pipe(
+                  // A failure, defect or self-interrupt: the unit runs detached, so a caller's interrupt never gets here. Only its kind is reported: the cause may hold a provider's data.
+                  Effect.catchCause((cause) =>
+                    report({
+                      ...common,
+                      callbackAttempt,
+                      failure: failureKind(cause),
+                      outcome: "failed",
+                      phase: "afterCommit",
+                    })
+                  )
+                )
+              : Effect.void
+          ),
+          Effect.asVoid
+        );
+
+        return { _tag: "Done", afterCommit, value } as const;
+      })
+    );
+
+    const { afterCommit, value } = yield* unit.pipe(
+      Effect.onExit((exit) =>
+        Effect.flatMap(msSince(startedAt), (durationMs) =>
+          report({
+            ...common,
+            callbackCount,
+            durationMs,
+            ...(firstEntryMs !== undefined && { firstEntryMs }),
+            outcome: transactionOutcome(exit),
+            phase: "transaction",
+          })
+        )
+      ),
+      // A write that `also` or a Hook makes isn't an attempt at this row.
+      Effect.provideService(RowAttempt, null)
+    );
+
+    yield* Effect.provideService(afterCommit, RowAttempt, null);
+
+    return value;
+  });
+
+  return detached.pipe(
+    Effect.annotateLogs({ action: site.action }),
     // Detached: interrupting the caller stops the wait, not the unit or its after-commit Hooks (ADR 017). Admitted on this fiber, so only its exit ends the admission.
     Effect.forkDetach,
     Effect.flatMap(Fiber.join)

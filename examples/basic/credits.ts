@@ -304,8 +304,8 @@ try {
   assert.deepEqual(sentAtAttempt, [2]); // and one email sent, after the attempt that committed.
   assert.deepEqual(sent, [first.id, second.id]);
 
-  // 5. The email fails: everything is already committed, so `book` still succeeds. fasti logs the error
-  // (MailerUnavailable, in this script's output) and never sends again. If it must not be lost, write an outbox row on `tx`.
+  // 5. The email fails: everything is already committed, so `book` still succeeds. fasti logs that a Hook
+  // failed (in this script's output, without the error itself) and never sends again. If it must not be lost, write an outbox row on `tx`.
   let tries = 0;
 
   const third = valueOf(

@@ -114,6 +114,31 @@ const live = AppScheduler.layer({ adapter, schema, policies, hooks: [confirm] })
 
 A failure of `creditLimit`'s `load` other than `AdapterError` fails `book` as `PolicyLoadError`, never a refusal: see [Effect-native Policies](./policies.md#effect-native-policies) and [Effect-native Hooks](./hooks.md#effect-native-hooks).
 
+## Diagnostics
+
+Write Actions log [the same events as `onDiagnostic`](./actions.md#diagnostics) through your own `Logger`, with your annotations, span and Clock. There is nothing to pass or register:
+
+| Message                                | Level | `fasti.phase`      |
+| -------------------------------------- | ----- | ------------------ |
+| `fasti: transaction entered`           | Debug | `transactionEntry` |
+| `fasti: transaction completed`         | Debug | `transaction`      |
+| `fasti: an after-commit Hook failed`   | Error | `afterCommit`      |
+
+Each field is an annotation: `action`, then `fasti.phase`, `fasti.outcome`, `fasti.durationMs` and so on. The Debug ones are filtered out until you lower the level:
+
+```typescript
+import { Layer, References } from "effect";
+
+const live = Layer.merge(
+  AppScheduler.layer({ adapter, schema }),
+  Layer.succeed(References.MinimumLogLevel, "Debug"),
+);
+```
+
+fasti logs no cause: an error may hold your provider's data. To log its details, catch it in the Hook and choose what is safe. What your own `also` and Hooks log is also annotated with `action`.
+
+After an [interrupt](#interruption), the write still reports how it really ended, possibly after the request's logger has closed.
+
 ## Interruption
 
 Interrupting the fiber doesn't cancel a unit of work already running in the Adapter: it finishes, then commits or rolls back. After a commit, its after-commit [Hooks](./hooks.md) run in the background, and [releasing the Layer](#shutdown) waits for them.
