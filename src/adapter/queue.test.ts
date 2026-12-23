@@ -23,6 +23,7 @@ describe(serialize, () => {
 
     // The second waits for the first, however long it takes.
     await Promise.resolve();
+
     expect(log).toStrictEqual(["first start"]);
 
     gate.resolve(undefined);
@@ -43,6 +44,7 @@ describe(serialize, () => {
     await expect(
       serialize()(async () => await Promise.resolve("free"))
     ).resolves.toBe("free");
+
     gate.resolve(undefined);
   });
 });

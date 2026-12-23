@@ -119,7 +119,6 @@ export interface DefineSchemaParams<
   readonly names?: {
     readonly tables?: {
       readonly booking?: string;
-      // oxlint-disable-next-line typescript/no-generated-empty-object-type -- `{}` without Plugin tables.
     } & Partial<Record<NoInfer<TableNamesOf<Ps>>, string>>;
     readonly columns?: {
       readonly booking?: Partial<
@@ -190,7 +189,6 @@ export interface Schema<
   readonly names: {
     readonly tables: {
       readonly booking: string;
-      // oxlint-disable-next-line typescript/no-generated-empty-object-type -- `{}` without Plugin tables.
     } & Readonly<Record<TableNamesOf<Ps>, string>>;
     readonly columns: {
       readonly booking: Readonly<Record<BookingColumn, string>> &

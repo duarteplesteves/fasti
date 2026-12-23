@@ -80,6 +80,7 @@ describe("findSlots", () => {
     );
 
     assert(result.ok, "expected ok");
+
     expect(result.value).toStrictEqual([
       {
         end: Temporal.ZonedDateTime.from(
@@ -92,6 +93,7 @@ describe("findSlots", () => {
         waived: [],
       },
     ]);
+
     expectTypeOf(result.value).toEqualTypeOf<readonly Slot<typeof schema>[]>();
     expectTypeOf<Slot<typeof schema>["resourceId"]>().toEqualTypeOf<
       ResourceIdOf<typeof schema>
@@ -110,6 +112,7 @@ describe("findSlots", () => {
     );
 
     assert(result.ok, "expected ok");
+
     expect(result.value.map((s) => s.start.toInstant())).toStrictEqual([from]);
   });
 
@@ -130,6 +133,7 @@ describe("findSlots", () => {
     );
 
     assert(result.ok, "expected ok");
+
     expect(result.value).toStrictEqual([]);
   });
 
@@ -153,6 +157,7 @@ describe("findSlots", () => {
     const result = await scheduler.findSlots(query(to));
 
     assert(result.ok, "expected ok");
+
     expect(result.value).toStrictEqual([]);
 
     unwrap(await scheduler.cancel({ id: booked.value.id }));
@@ -160,6 +165,7 @@ describe("findSlots", () => {
     const after = await scheduler.findSlots(query(to));
 
     assert(after.ok, "expected ok");
+
     expect(after.value.map((s) => s.start.toInstant())).toStrictEqual([from]);
   });
 
@@ -192,6 +198,7 @@ describe("findSlots", () => {
 
       assert(!result.ok, "expected an error");
       assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+
       expect(result.error.issues.map((i) => i.path)).toStrictEqual([[path]]);
     }
   );
@@ -216,6 +223,7 @@ describe("findSlots", () => {
 
     assert(!result.ok, "expected an error");
     assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+
     expect(result.error.issues.map((i) => i.path)).toStrictEqual([
       ["duration"],
       ["relax"],
@@ -246,6 +254,7 @@ describe("findSlots", () => {
 
     assert(!result.ok, "expected an error");
     assert(result.error._tag === "AdapterError", "expected AdapterError");
+
     expect(result.error.cause).toMatchObject({ _tag: "InvalidParams" });
   });
 
@@ -499,6 +508,7 @@ describe("findSlots with Policies", () => {
 
     assert(!result.ok, "expected an error");
     assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+
     expect(result.error.issues.map((i) => i.path)).toStrictEqual([
       ["relax", 0],
     ]);
@@ -573,6 +583,7 @@ describe("findSlots reads", () => {
     });
 
     unwrap(result);
+
     expect(reads).toStrictEqual({ atOnce: 1, inFlight: 0, total: 3 });
   });
 
@@ -603,6 +614,7 @@ describe("findSlots reads", () => {
       );
 
       assert(!result.ok, "expected an error");
+
       expect(result.error).toMatchObject({ _tag: "AdapterError", cause: boom });
     }
   );
@@ -759,6 +771,7 @@ describe("findSlots with a duration per start", () => {
 
     assert(!result.ok, "expected an error");
     assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+
     expect(result.error.issues.map((i) => i.path)).toStrictEqual([
       ["duration"],
       ["relax"],
@@ -907,6 +920,7 @@ describe("findSlots with a duration per start", () => {
     const exit = await Effect.runPromiseExit(found);
 
     assert(Exit.isFailure(exit), "expected a failure");
+
     expect(Cause.hasDies(exit.cause)).toBeTruthy();
     expect(Cause.squash(exit.cause)).toBe(boom);
   });

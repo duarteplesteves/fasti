@@ -323,6 +323,7 @@ describe.skipIf(url === undefined)("drizzleAdapter on Postgres", () => {
     });
 
     assert(!result.ok, "expected an error");
+
     expect(result.error).toMatchObject({
       _tag: "AdapterError",
       cause: {
@@ -352,6 +353,7 @@ describe.skipIf(url === undefined)("drizzleAdapter on Postgres", () => {
     const again = await scheduler.book({ ...slot, relax, resourceId: shouted });
 
     assert(!again.ok, "expected a conflict");
+
     expect(again.error).toMatchObject({ _tag: "SlotConflict" });
 
     const block = await scheduler.blocks.create({
@@ -360,6 +362,7 @@ describe.skipIf(url === undefined)("drizzleAdapter on Postgres", () => {
     });
 
     assert(!block.ok, "expected a conflict");
+
     expect(block.error).toMatchObject({ _tag: "SlotConflict" });
 
     const slots = unwrap(
@@ -630,6 +633,7 @@ describe.skipIf(url === undefined)("drizzleAdapter on Postgres", () => {
         const result = await scheduler.book({ ...slot, resourceId: roomA });
 
         assert(!result.ok, "expected an error");
+
         expect(result.error).toMatchObject({
           _tag: "AdapterError",
           cause: {

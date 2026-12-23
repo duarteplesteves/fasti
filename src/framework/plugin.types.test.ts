@@ -177,6 +177,7 @@ describe("Plugin Actions on the scheduler", () => {
     expectTypeOf<Scheduler<S, undefined, readonly []>>().toHaveProperty(
       "notes"
     );
+
     const bare = defineSchema({});
 
     expectTypeOf<

@@ -74,6 +74,7 @@ describe("developer Statuses", () => {
     });
 
     assert(!result.ok, "expected an error");
+
     expect(result.error).toMatchObject({
       _tag: "InvalidParams",
       issues: [{ path: ["status"] }],
@@ -101,11 +102,13 @@ describe("developer Statuses", () => {
     const booked = await scheduler.book({ ...slot, status: "booked" });
 
     assert(!booked.ok, "expected an error");
+
     expect(booked.error._tag).toBe("SlotConflict");
 
     const blocked = await scheduler.blocks.create(slot);
 
     assert(!blocked.ok, "expected an error");
+
     expect(blocked.error._tag).toBe("SlotConflict");
   });
 
@@ -130,6 +133,7 @@ describe("developer Statuses", () => {
       at(1),
       at(2),
     ]);
+
     unwrap(await scheduler.book({ ...slot, status: "booked" }));
   });
 
@@ -148,6 +152,7 @@ describe("developer Statuses", () => {
     });
 
     assert(!outside.ok, "expected an error");
+
     expect(outside.error._tag).toBe("PolicyViolation");
   });
 

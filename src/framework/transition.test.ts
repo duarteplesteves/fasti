@@ -299,7 +299,9 @@ describe("transition", () => {
     const lost = results.filter((r) => !r.ok);
 
     expect(won).toHaveLength(1);
+
     assert(won[0]?.ok, "expected a winner");
+
     expect(lost).toStrictEqual([
       {
         error: {

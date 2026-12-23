@@ -287,6 +287,7 @@ describe("Policies on book", () => {
     }).book({ end, resourceId: room, start });
 
     assert(!result.ok, "expected an error");
+
     expect(result.error).toBeInstanceOf(AdapterError);
     expect(result.error).toMatchObject({ cause: failure });
     await expect(stored(inner)).resolves.toStrictEqual([]);

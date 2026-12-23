@@ -242,6 +242,7 @@ describe("Effect-native Hooks and Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected both bookings");
+
     expect(sent).toStrictEqual(exit.value.map((b) => b.id));
     expect(replaced).toStrictEqual([]);
     expect(built.count).toBe(1);
@@ -283,6 +284,7 @@ describe("Effect-native Hooks and Policies", () => {
     expect(waived.waived).toStrictEqual([
       { detail: { left: 0 }, policy: "creditLimit" },
     ]);
+
     expectTypeOf(waived.waived).toEqualTypeOf<
       readonly {
         readonly policy: "creditLimit";
@@ -362,6 +364,7 @@ describe("Effect-native Hooks and Policies", () => {
   });
 
   it("distinguish a foreign AdapterError from a Policy error with the same tag", async () => {
+    // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment -- a lookalike the constructor didn't make is what this test is about.
     const foreign = Object.assign(new Error("The Adapter failed."), {
       _tag: "AdapterError",
       cause: new Error("db down"),
@@ -413,9 +416,11 @@ describe("Effect-native Hooks and Policies", () => {
     }
 
     const failed = bookWith(foreign);
+
     expectTypeOf<
       Extract<Effect.Success<typeof failed>, { _tag: "PolicyLoadError" }>
     >().toBeNever();
+
     await expect(Effect.runPromise(failed)).resolves.toBe(foreign);
     expect(reasons).toStrictEqual([foreign.cause]);
     await expect(Effect.runPromise(bookWith(custom))).resolves.toStrictEqual({
@@ -467,8 +472,10 @@ describe("Effect-native Hooks and Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the booking to fail");
+
     expect(exit.value).toMatchObject({ _tag: "AdapterError", cause: thrown });
     expect(keys).toStrictEqual([["getBooking", "listBookings"]]);
+
     expectTypeOf<
       Extract<
         Effect.Error<ReturnType<Reading["Service"]["book"]>>,
@@ -526,6 +533,7 @@ describe("Effect-native Hooks and Policies", () => {
     );
 
     assert(Exit.isSuccess(found), "expected slots");
+
     expect(found.value.map((s) => s.start.hour)).toStrictEqual([10, 12]);
     expect(loads).toBe(1);
 
@@ -556,6 +564,7 @@ describe("Effect-native Hooks and Policies", () => {
         Effect.sync(() => {
           expectTypeOf(tx).toEqualTypeOf<Tx>();
           expectTypeOf(booking).toEqualTypeOf<Booking<typeof schema>>();
+
           seen.push(booking.id);
         })
     );
@@ -598,12 +607,14 @@ describe("Effect-native Hooks and Policies", () => {
     const ok = await book([typed]);
 
     assert(Exit.isSuccess(ok.exit), "expected the booking");
+
     expect(seen).toStrictEqual([ok.exit.value.id]);
 
     for (const hook of [dying, throwing]) {
       const failed = await book([hook]);
 
       assert(Exit.isFailure(failed.exit), "expected a defect");
+
       expect(Cause.squash(failed.exit.cause)).toBe(thrown);
       expect(failed.stored).toStrictEqual([]);
     }
@@ -654,6 +665,7 @@ describe("Effect-native Hooks and Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the booking to succeed");
+
     expect(after).toStrictEqual([exit.value.id]);
     expect(logs.map((l) => l.logLevel)).toStrictEqual([
       "Error",
@@ -742,6 +754,7 @@ describe("Effect-native Hooks and Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the booking");
+
     // No handler can reach a service it didn't capture at build time.
     expect(seen).toStrictEqual([
       ["load", "request", true, "r1", "None"],
@@ -810,6 +823,7 @@ describe("Effect-native Hooks and Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the booking");
+
     expect(log).toStrictEqual(["acquired", "released"]);
   });
 
@@ -982,6 +996,7 @@ describe("Effect-native Hooks and Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected two refusals");
+
     expect(exit.value[1]).toStrictEqual({
       _tag: "PolicyViolation",
       violations: [{ detail: { left: 0 }, policy: "creditLimit" }],
@@ -993,6 +1008,7 @@ describe("Effect-native Hooks and Policies", () => {
         { detail: { left: 0 }, policy: "creditLimit" },
       ],
     });
+
     expectTypeOf(exit.value[0]).toEqualTypeOf<
       | PolicyViolation<
           | { readonly policy: "closed"; readonly detail: { closed: boolean } }
@@ -1075,6 +1091,7 @@ describe("after-commit self-interrupt", () => {
     );
 
     assert(booked.ok, "expected the booking to succeed");
+
     expect(after).toStrictEqual([booked.value.id]);
   });
 });

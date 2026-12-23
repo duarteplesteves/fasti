@@ -193,6 +193,7 @@ describe(detectConflicts, () => {
     );
 
     const wrongResource: Booking = { ...stray, resourceId: "doc-2" };
+
     expect(
       issuePaths(
         detectConflicts({

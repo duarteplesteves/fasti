@@ -366,6 +366,7 @@ describe(findFreeSlots, () => {
 
   it("reports a rule's resourceId does not match params.resourceId", () => {
     const stray: AvailabilityRule = { ...tuesday9to17, resourceId: "doc-2" };
+
     expect(
       issuePaths(
         findFreeSlots({
@@ -498,6 +499,7 @@ describe(findFreeSlots, () => {
     );
 
     const wallClockStarts = slots.map((s) => s.start.toPlainTime().toString());
+
     expect(wallClockStarts).not.toContain("01:00:00");
     expect(wallClockStarts).toStrictEqual(["00:00:00", "02:00:00", "03:00:00"]);
   });
@@ -614,6 +616,7 @@ describe(findFreeSlots, () => {
 
   it("reports from is not strictly before to", () => {
     const same = Temporal.Instant.from("2026-05-12T00:00:00Z");
+
     expect(
       issuePaths(
         findFreeSlots({
