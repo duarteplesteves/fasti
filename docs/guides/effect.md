@@ -70,6 +70,10 @@ const paid = Effect.gen(function* bookPaid() {
 // Fails with { _tag: "Vetoed", reason: "no credits left" } when the pack is empty.
 ```
 
+A defect in `also` rolls everything back too, but stays a defect: `catchTag("Vetoed", …)` doesn't see it. On Postgres, a deadlock or serialization failure reruns the whole `also`, [up to 3 attempts](./also.md#what-to-watch-for), so write only through `tx`, and send emails from an after-commit Hook.
+
+[`examples/basic/credits.ts`](../../examples/basic/credits.ts) runs all of this on Postgres: a credit and a history row saved with the Booking through an injected service, a late veto, a defect, a retry, and [an email that fails after the commit](../../examples/basic/README.md#credits-and-history-in-one-transaction).
+
 ## Hooks and Policies with your services
 
 `defineHook` and `definePolicy` from `@fastijs/scheduler/effect` take a handler, or a Policy's `load`, that returns an Effect. Pass it directly, or an Effect that obtains stable services and returns it. `layer` runs that outer Effect once per build, so its services and failures become the Layer's; the handler runs on the call's fiber, with its Clock, span and log annotations, and no nested runtime:
