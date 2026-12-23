@@ -1037,10 +1037,12 @@ describe("Effect form Hooks", () => {
     );
   });
 
-  it("stay interrupted when the fiber is interrupted during an after-commit Hook", async () => {
+  it("still finish when the caller is interrupted during an after-commit Hook", async () => {
     const { adapter } = await seeded();
     const logs: LogEntry[] = [];
     const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const ran = Promise.withResolvers<undefined>();
     const second = vi.fn<() => void>();
 
     const hooks = [
@@ -1053,8 +1055,7 @@ describe("Effect form Hooks", () => {
         },
         async () => {
           started.resolve(undefined);
-          // Never settles: only the interrupt ends it.
-          await Promise.withResolvers<undefined>().promise;
+          await release.promise;
         }
       ),
       defineHook(
@@ -1064,11 +1065,14 @@ describe("Effect form Hooks", () => {
           appliesTo: ["book"],
           when: "afterCommit",
         },
-        second
+        () => {
+          second();
+          ran.resolve(undefined);
+        }
       ),
     ];
 
-    const exit = await Effect.runPromise(
+    await Effect.runPromise(
       Effect.gen(function* bookInterrupted() {
         const s = yield* AppScheduler;
         const fiber = yield* Effect.forkChild(s.book(slot));
@@ -1078,7 +1082,15 @@ describe("Effect form Hooks", () => {
         });
         yield* Fiber.interrupt(fiber);
 
-        return yield* Fiber.await(fiber);
+        // Returns while the Hook is still held, and its interrupt isn't logged as a Hook failure.
+        expect(Exit.hasInterrupts(yield* Fiber.await(fiber))).toBeTruthy();
+        expect(second).not.toHaveBeenCalled();
+        expect(logs).toStrictEqual([]);
+
+        release.resolve(undefined);
+        yield* Effect.promise(async () => {
+          await ran.promise;
+        });
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -1089,8 +1101,7 @@ describe("Effect form Hooks", () => {
       )
     );
 
-    expect(Exit.hasInterrupts(exit)).toBeTruthy();
-    expect(second).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledOnce();
     expect(logs).toStrictEqual([]);
   });
 
@@ -1128,7 +1139,7 @@ describe("Effect form Hooks", () => {
       ),
     ];
 
-    const exit = await Effect.runPromise(
+    await Effect.runPromise(
       Effect.gen(function* bookInterrupted() {
         const s = yield* AppScheduler;
         const fiber = yield* Effect.forkChild(s.book(slot));
@@ -1139,7 +1150,13 @@ describe("Effect form Hooks", () => {
         // Returns while the unit is still held open.
         yield* Fiber.interrupt(fiber);
 
-        return yield* Fiber.await(fiber);
+        expect(Exit.hasInterrupts(yield* Fiber.await(fiber))).toBeTruthy();
+        expect(second).not.toHaveBeenCalled();
+
+        release.resolve(undefined);
+        yield* Effect.promise(async () => {
+          await ran.promise;
+        });
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -1156,12 +1173,6 @@ describe("Effect form Hooks", () => {
         )
       )
     );
-
-    expect(Exit.hasInterrupts(exit)).toBeTruthy();
-    expect(second).not.toHaveBeenCalled();
-
-    release.resolve(undefined);
-    await ran.promise;
 
     expect(second).toHaveBeenCalledOnce();
     // The first Hook's failure still reaches the caller's Logger.

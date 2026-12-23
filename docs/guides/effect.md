@@ -112,7 +112,62 @@ A failure of `creditLimit`'s `load` other than `AdapterError` fails `book` as `P
 
 ## Interruption
 
-Interrupting the fiber doesn't cancel a unit of work already running in the Adapter: it finishes, then commits or rolls back. After a commit, its after-commit [Hooks](./hooks.md) run in the background.
+Interrupting the fiber doesn't cancel a unit of work already running in the Adapter: it finishes, then commits or rolls back. After a commit, its after-commit [Hooks](./hooks.md) run in the background, and [releasing the Layer](#shutdown) waits for them.
+
+## Shutdown
+
+A write may outlive the request that started it, but not the Scheduler Layer it runs on. Releasing the Layer:
+
+1. refuses new writes: one started from then on dies, before it takes the Resource Lock. That includes a write an after-commit Hook makes;
+2. waits for every write already running to commit or roll back, and for its after-commit Hooks;
+3. releases what your Hooks and Policies acquired, and the Layers you provided to them.
+
+There is nothing to call or configure. The wait covers writes only: finish your own reads and other queries before you disconnect the database.
+
+### A server
+
+Build the Layer once, for the life of the application, and dispose of it after the last request:
+
+```typescript
+import { Layer, ManagedRuntime } from "effect";
+
+const runtime = ManagedRuntime.make(
+  AppScheduler.layer({ adapter, schema, hooks: [confirm] }).pipe(Layer.provide(MailerLive))
+);
+
+// In a request handler:
+await runtime.runPromise(AppScheduler.use((scheduler) => scheduler.book(params)));
+
+async function shutdown() {
+  await server.close(); // Yours: stop accepting requests, and finish the active ones.
+  await runtime.dispose(); // Every write has settled, and the Mailer is released.
+  await pool.end();
+}
+```
+
+Provide what a Hook uses to the Scheduler's Layer, as `MailerLive` is here. A resource released on its own, such as one in a sibling Layer or a request's Scope, isn't kept open for the writes.
+
+### A one-shot command
+
+`Effect.provide` releases the Layer before the program returns, so disconnect after it:
+
+```typescript
+try {
+  await Effect.runPromise(program.pipe(Effect.provide(AppScheduler.layer({ adapter, schema }))));
+} finally {
+  await pool.end();
+}
+```
+
+For the same reason, a Layer provided per request makes that request wait for its writes, even after an `Effect.timeout` on the Action. If writes should outlive a request, provide the Layer at application scope.
+
+### Work that never finishes
+
+The wait has no time limit: a Hook that never settles holds shutdown open. Set timeouts on your database and on the services your Hooks call, and let your host kill the process at its own deadline. Don't await the release of the Layer from inside a Hook: each would wait for the other.
+
+Waiting isn't durability: a crash or a kill still loses after-commit Hooks. See [When it must never be lost](./hooks.md#when-it-must-never-be-lost).
+
+The plain form has no Layer: await your Action promises before you disconnect.
 
 ## Writing Plugins
 

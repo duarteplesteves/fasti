@@ -56,4 +56,16 @@ We choose option 3.
 - **Phase-specific failures.** An in-transaction handler can't fail (`E = never`): a defect or a synchronous throw rolls the write back. An after-commit handler may fail with a typed error. Hook failures never widen an Action's types.
 - **A self-interrupt after the commit is logged like a failure.** An after-commit Hook that interrupts itself is logged, and the next Hook runs; the Action succeeds. This replaces "an interrupt stops the rest" for the Hook's own interrupt: it used to fail the Action though the write was saved. A caller's interrupt never reaches the Hooks, which run detached (amendment of 2026-11-24).
 - **Rejected:** factories closed over services and built in `Layer.unwrap`, since service types are written by hand; capturing `R` from the handler in `layer`, since the captured context also holds the build-time Clock, span and Scope; a `services` list, since every service is written twice; requirements on every Action call, since a Hook can outlive its caller and a request-scoped service may be closed by then; and a `setup` key, which works but doesn't read like Effect.
-- **Open:** a detached write or Hook can outlive the Layer that owns its services. Shutdown ownership is #275.
+- A detached write or Hook could outlive the Layer that owns its services: settled by the amendment of 2026-12-23.
+
+## Amendment (2026-12-23): The Scheduler Layer waits for its writes (#275)
+
+- **A write may outlive its caller, but not the Effect Scheduler that owns it.** Before, releasing the Layer during a detached write released the Hooks' services, and let the host disconnect the database, while the write still used them.
+- **Releasing the Layer drains it.** It stops admitting write units, waits for every admitted one, then releases what the Hooks and Policies acquired. A unit is admitted on its own fiber before it takes the Resource Lock, and stays admitted until that fiber exits, so the wait covers the Adapter's retries and the after-commit Hooks. It covers built-in and Plugin writes alike, since all run through `writeUnit`; not reads, nor a Plugin's work outside `lock`. Each Layer build tracks its own.
+- **A unit that starts after the release begins dies**, before it takes the Resource Lock. The unlocked read an Action by id makes first isn't part of a unit, and may still run. Using a scheduler past its lifetime is a bug, so no Action gains an error. An after-commit Hook's own write is refused the same way, and logged as that Hook's failure.
+- **Interrupting a caller is unchanged** (amendment of 2026-11-24): it stops the wait and neither starts a drain nor ends an admission.
+- **The wait is for settlement, not success, and has no limit.** A failed unit doesn't end it early, and a stalled one delays shutdown for as long as it stalls. The host owns the deadline, and disconnecting the database.
+- **Still best effort.** A crash or a forced exit loses after-commit work, and a request-scoped service isn't kept open.
+- **The plain form is unchanged**: it owns no resources (ADR 010), so its callers await their promises before they disconnect.
+- **Negative:** a Layer provided per request now holds that request until its writes settle.
+- **Rejected:** a `drain` the host calls, since forgetting it is unsafe and it repeats what Scope does; an opt-in option, since the default would stay unsafe; and forking units into the Scope (`forkScoped`, `FiberSet`), since closing it interrupts them, which loses the Hooks again (#229).

@@ -71,7 +71,7 @@ const outbox = defineHook(
 );
 ```
 
-After an interrupt (Effect form), after-commit Hooks run in the background, so a serverless platform that freezes the function once it responds can still lose them.
+After an interrupt (Effect form), after-commit Hooks run in the background. [Releasing the Layer](./effect.md#shutdown) waits for them, but a crash doesn't, and a serverless platform that freezes the function once it responds loses them.
 
 ## `appliesTo`
 
@@ -146,7 +146,7 @@ const logged = defineHook(
 );
 ```
 
-- `layer` runs the outer Effect once per build, with the Layer's services. Its requirements and failures become the Layer's: `AppScheduler.layer({ …, hooks: [confirm] })` is a `Layer<AppScheduler, never, Mailer>`, so a missing `Mailer` is a type error where you provide it. A scoped setup is released with the Layer.
+- `layer` runs the outer Effect once per build, with the Layer's services. Its requirements and failures become the Layer's: `AppScheduler.layer({ …, hooks: [confirm] })` is a `Layer<AppScheduler, never, Mailer>`, so a missing `Mailer` is a type error where you provide it. A scoped setup is released with the Layer, [once every running write and its Hooks have finished](./effect.md#shutdown).
 - The handler runs on the write's fiber: it sees the caller's Clock, span and log annotations. It can't require a service: obtain services in the outer Effect.
 - In the transaction, the handler can't fail (handle your expected failures); a defect or a throw rolls the write back. After the commit, a typed failure, a defect or an interrupt is logged, and the next Hook still runs.
 - `createScheduler` takes plain Hooks only.

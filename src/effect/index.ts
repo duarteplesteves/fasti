@@ -17,6 +17,7 @@ import {
   makeScheduler,
 } from "../framework/scheduler-service.js";
 import type { SchedulerService } from "../framework/scheduler-service.js";
+import { makeWriteAdmission } from "../framework/write-lifecycle.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { PolicyNamesOf } from "../schema/table.js";
 
@@ -148,6 +149,9 @@ export type SchedulerClass<
  * finishes, then commits or rolls back on its own outcome, and after a commit its
  * after-commit Hooks run.
  *
+ * Releasing the Layer waits for every such unit and its after-commit Hooks, with no time limit,
+ * then releases what the Hooks and Policies acquired. A write started after that begins dies.
+ *
  * @returns A function taking the service id, which returns the class to extend.
  *
  * @example
@@ -212,8 +216,11 @@ export function Scheduler<
               buildPolicy
             );
 
+            // After the setups, so closing waits for the writes before it releases them.
+            const admitWrite = yield* makeWriteAdmission;
+
             return makeScheduler<S, Tx, P>(
-              context(runnableHooks, runnablePolicies)
+              context(runnableHooks, runnablePolicies, admitWrite)
             );
           })
         );

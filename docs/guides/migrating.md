@@ -23,6 +23,8 @@ definePolicy(schema, { name: "maxFourPerDay", appliesTo: ["book"] }, countToday,
 - `DefineHookParams` and `DefinePolicyParams` lost their function keys and type parameters: `DefineHookParams<S, A, W>`, `DefinePolicyParams<S, N, T>`.
 - In the Effect form, `Scheduler`'s `layer` is generic over its `hooks`, and its Layer carries the services and setup failures of Effect-native definitions. It is still `Layer<Self>` for plain ones.
 - An after-commit Hook that interrupts itself is now logged like a failure; the next Hook runs and the Action succeeds. It used to fail the Action, though the write was saved.
+- Releasing the Effect form's Layer now waits for the writes still running on it and their after-commit Hooks, and refuses new ones ([Shutdown](./effect.md#shutdown)). It used to release your Hooks' services under them. If you provide the Layer per request, an `Effect.timeout` on an Action still stops at its deadline, but the request then waits for the write. Provide the Layer at application scope to let writes outlive requests.
+- A scheduler taken out of its Layer, as in `const scheduler = await Effect.runPromise(Effect.provide(AppScheduler, live))`, can no longer write: every write dies before it takes the Resource Lock, because `Effect.provide` has already released the Layer. Keep the Layer open with `ManagedRuntime.make(live)`.
 
 ## From `0.6`
 

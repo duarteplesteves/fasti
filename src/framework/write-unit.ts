@@ -198,9 +198,10 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
     })
   );
 
-  return unit.pipe(
+  return ctx.admitWrite.pipe(
+    Effect.andThen(unit),
     Effect.flatMap(({ afterCommit, value }) => Effect.as(afterCommit, value)),
-    // Detached: interrupting the caller stops the wait, not the unit or its after-commit Hooks (ADR 017).
+    // Detached: interrupting the caller stops the wait, not the unit or its after-commit Hooks (ADR 017). Admitted on this fiber, so only its exit ends the admission.
     Effect.forkDetach,
     Effect.flatMap(Fiber.join)
   );
