@@ -73,6 +73,7 @@ function expectContext<C extends SeenContext>(
   expected: Omit<C, "now" | "tx">
 ) {
   expect(seen).toHaveLength(1);
+
   const [ctx] = seen;
 
   expect(ctx?.now).toBeInstanceOf(Temporal.Instant);
@@ -110,6 +111,7 @@ describe("also on book", () => {
 
     expect(also).toBe("audited");
     expect(booking.status).toBe("booked");
+
     expectContext(seen, { booking });
   });
 
@@ -200,6 +202,7 @@ describe("also on book", () => {
     const [id] = ids;
 
     assert(id !== undefined, "expected `also` to have run");
+
     await expect(reads.getBooking(id)).resolves.toBeNull();
   });
 
@@ -350,6 +353,7 @@ describe("what the Adapter sees when a unit fails", () => {
       !result.ok && result.error._tag === "AdapterError",
       "expected an AdapterError"
     );
+
     expect(result.error.cause).toBe(driverError);
     expect(reasons).toStrictEqual([driverError]);
   });
@@ -563,6 +567,7 @@ describe.each(cases)("also on $name", (c) => {
     const minted = await newestBlockId(seed);
 
     expectContext(seen, c.context(seed, minted));
+
     expect(result).toStrictEqual({
       ok: true,
       value: { ...c.value(seed, minted), also: "done" },
@@ -578,6 +583,7 @@ describe.each(cases)("also on $name", (c) => {
       error: { _tag: "Vetoed", reason: "no" },
       ok: false,
     });
+
     await c.unchanged(seed);
   });
 });
@@ -629,7 +635,9 @@ describe("also when nothing changes", () => {
       ok: true,
       value: { ...block, also: "done" },
     });
+
     expectContext(seen, { block, previous: block });
+
     expect(seen[0]?.block).toBe(seen[0]?.previous);
   });
 });

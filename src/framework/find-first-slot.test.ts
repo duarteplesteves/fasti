@@ -227,6 +227,7 @@ describe("findFirstSlot", () => {
 
     assert(!over.ok, "expected an error");
     assert(over.error._tag === "InvalidParams", "expected InvalidParams");
+
     expect(over.error.issues).toStrictEqual([
       {
         message:
@@ -262,6 +263,7 @@ describe("findFirstSlot", () => {
 
     assert(!result.ok, "expected an error");
     assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+
     expect(result.error.issues.map((i) => i.path)).toStrictEqual([
       ["duration"],
       ["relax", 0],
@@ -291,6 +293,7 @@ describe("findFirstSlot", () => {
     const result = await scheduler.findFirstSlot(day);
 
     assert(!result.ok, "expected an error");
+
     expect(result.error._tag).toBe("AdapterError");
   });
 
@@ -351,6 +354,7 @@ describe("findFirstSlot", () => {
 
     assert(!result.ok, "expected an error");
     assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+
     expect(result.error.issues.map((i) => i.path)).toStrictEqual([
       ["duration"],
     ]);

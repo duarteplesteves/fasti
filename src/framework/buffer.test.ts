@@ -171,11 +171,13 @@ describe(buffer, () => {
     const own = unwrap(await plain.book({ ...hour(13), status: "booked" }));
 
     unwrap(await scheduler.reschedule({ ...hour(13, 5), id: own.id }));
+
     await expect(
       scheduler.reschedule({ ...hour(11, 5), id: own.id })
     ).resolves.toMatchObject({ error: { _tag: "PolicyViolation" } });
 
     unwrap(await plain.book({ ...hour(10, 0, "other"), status: "booked" }));
+
     await expect(
       scheduler.reschedule({ ...hour(11, 5, "other"), id: own.id })
     ).resolves.toMatchObject({ error: { _tag: "PolicyViolation" } });
@@ -214,6 +216,7 @@ describe(buffer, () => {
     const near = relaxed.find((s) => s.start.hour === 9);
 
     expect(near?.waived).toMatchObject([{ policy: "buffer" }]);
+
     unwrap(
       await scheduler.book({
         ...hour(9),
@@ -302,6 +305,7 @@ describe(buffer, () => {
       ],
       schema,
     });
+
     expect(() =>
       createScheduler({
         adapter: memoryAdapter(),

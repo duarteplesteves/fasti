@@ -164,6 +164,7 @@ describe("Effect form", () => {
     const exit = await viaEffect(memoryAdapter(), Effect.succeed);
 
     assert(Exit.isSuccess(exit), "expected the layer to provide the service");
+
     expectTypeOf(exit.value).toEqualTypeOf<Service>();
   });
 
@@ -322,6 +323,7 @@ describe("Effect form", () => {
     );
 
     assert(Exit.isFailure(exit), "expected a failure");
+
     expect(Cause.hasDies(exit.cause)).toBeTruthy();
     await expect(
       inner(schema).listBookings({
@@ -401,6 +403,7 @@ describe("Effect form", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the audited booking to succeed");
+
     expect(exit.value.also).toBe(`audited: booked ${exit.value.id}`);
   });
 
@@ -430,6 +433,7 @@ describe("Effect form", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the booking to succeed");
+
     expect(exit.value.also).toStrictEqual(frozen);
   });
 });
@@ -497,12 +501,14 @@ describe("Effect form transition", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected both calls to run");
+
     expect(exit.value.moved.status).toBe("inProgress");
     expect(exit.value.stale).toStrictEqual({
       _tag: "StatusMismatch",
       id,
       status: "inProgress",
     });
+
     expectTypeOf(exit.value.stale).toEqualTypeOf<
       TransitionError<typeof lifecycleSchema>
     >();
@@ -574,9 +580,11 @@ describe("Effect form Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the booking to succeed");
+
     expectTypeOf(exit.value.waived).toEqualTypeOf<
       readonly Violation<"closed", { reason: string }>[]
     >();
+
     expect(exit.value.waived).toStrictEqual([
       { detail: { reason: "closed" }, policy: "closed" },
     ]);
@@ -631,6 +639,7 @@ describe("Effect form Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the booking to succeed");
+
     expect(seen).toStrictEqual([frozen]);
     expect(exit.value.also).toStrictEqual(frozen);
   });
@@ -779,10 +788,12 @@ describe("Effect form Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the layer to provide the service");
+
     expect(exit.value.outside._tag).toBe("PolicyViolation");
     expect(exit.value.overlap._tag).toBe("SlotConflict");
     expect(exit.value.moved.start).toStrictEqual(at(3));
     expect(exit.value.cancelled.alreadyCancelled).toBeFalsy();
+
     expectTypeOf(BareScheduler.layer).toBeCallableWith({ adapter, schema });
   });
 
@@ -790,10 +801,12 @@ describe("Effect form Policies", () => {
     const params = { adapter: memoryAdapter(), schema };
     const bind = vi.spyOn(params, "adapter");
     const live = AppScheduler.layer(params);
+
     expect(bind).toHaveBeenCalledExactlyOnceWith(schema);
 
     await Effect.runPromise(Effect.provide(AppScheduler, live));
     await Effect.runPromise(Effect.provide(AppScheduler, live));
+
     expect(bind).toHaveBeenCalledOnce();
   });
 
@@ -884,6 +897,7 @@ describe("Effect form Hooks", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected both bookings to succeed");
+
     expect(log).toStrictEqual([
       "also",
       "in book",
@@ -976,6 +990,7 @@ describe("Effect form Hooks", () => {
     );
 
     assert(Exit.isFailure(exit), "expected the booking to fail");
+
     expect(Cause.hasDies(exit.cause)).toBeTruthy();
     expect(Cause.squash(exit.cause)).toBe(thrown);
     expect(after).not.toHaveBeenCalled();
@@ -1029,6 +1044,7 @@ describe("Effect form Hooks", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the booking to succeed");
+
     expect(exit.value).toMatchObject({ status: "booked" });
     expect(second).toHaveBeenCalledOnce();
     expect(logs).toMatchObject([{ action: "book", logLevel: "Error" }]);
@@ -1247,6 +1263,7 @@ describe("Effect form Hooks", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the layer to provide the service");
+
     expectTypeOf(exit.value).toEqualTypeOf<Service>();
   });
 });

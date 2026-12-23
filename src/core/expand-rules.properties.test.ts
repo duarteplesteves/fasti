@@ -44,6 +44,7 @@ describe(`${expandRules.name} (property)`, () => {
 
       for (const w of result) {
         const date = w.start.toPlainDate();
+
         expect(finalRule.recurrence.daysOfWeek).toContain(date.dayOfWeek);
       }
     }

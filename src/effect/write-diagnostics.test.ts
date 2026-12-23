@@ -122,6 +122,7 @@ describe("Effect form diagnostics", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected the booking to succeed");
+
     expect(spans).toStrictEqual(["request", "request"]);
     expect(logs).toStrictEqual([
       {
@@ -462,7 +463,9 @@ describe("Effect form diagnostics", () => {
           await started.promise;
         });
         yield* Fiber.interrupt(fiber);
+
         expect(logs).toHaveLength(1);
+
         release.resolve(undefined);
       })
     );

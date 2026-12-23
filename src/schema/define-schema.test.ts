@@ -220,6 +220,7 @@ describe("schema types", () => {
     });
 
     expectTypeOf<ResourceIdOf<typeof schema>>().toEqualTypeOf<StaffId>();
+
     const plain = defineSchema({});
 
     expectTypeOf<ResourceIdOf<typeof plain>>().toEqualTypeOf<string>();
@@ -309,6 +310,7 @@ describe("schema types", () => {
     expectTypeOf<InitialOf<typeof schema>>().toEqualTypeOf<
       "booked" | "request"
     >();
+
     const base = defineSchema({});
 
     expectTypeOf<InitialOf<typeof base>>().toEqualTypeOf<"booked">();

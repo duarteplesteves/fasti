@@ -163,6 +163,7 @@ describe("without availability()", () => {
     const scheduler = bareScheduler();
 
     expect("availability" in scheduler).toBeFalsy();
+
     expectTypeOf(scheduler).not.toHaveProperty("availability");
 
     const sunday = Temporal.Instant.from("2030-06-09T03:00:00Z");

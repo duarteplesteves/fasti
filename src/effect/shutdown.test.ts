@@ -262,6 +262,7 @@ describe("releasing the Scheduler Layer", () => {
     const closed = close();
 
     await turn();
+
     // Stalled: neither released nor interrupted.
     expect(host.events).toStrictEqual([
       "unit started",
@@ -331,6 +332,7 @@ describe("releasing the Scheduler Layer", () => {
     await turn();
     first.release();
     await turn();
+
     // One failed and one finished: the last still holds shutdown.
     expect(host.events.slice(-3)).toStrictEqual([
       "shutdown started",
@@ -433,7 +435,9 @@ describe("releasing the Scheduler Layer", () => {
     const closed = close();
 
     unit.release();
+
     await expect(cancelled).rejects.toThrow(closing);
+
     await closed;
 
     expect(host.events).toStrictEqual([

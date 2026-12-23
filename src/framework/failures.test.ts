@@ -170,6 +170,7 @@ describe("failure handling", () => {
         const result = await actions[name](broken(adapter), booking.id);
 
         assert(!result.ok, "expected an error");
+
         expect(result.error).toMatchObject({
           _tag: "AdapterError",
           cause: boom,
@@ -237,6 +238,7 @@ describe("failure handling", () => {
     const result = await actions.book(broken);
 
     assert(!result.ok, "expected an error");
+
     expect(result.error).toMatchObject({ _tag: "AdapterError", cause: boom });
 
     const slots = unwrap(await actions.findSlots(adapter));

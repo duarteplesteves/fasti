@@ -119,6 +119,7 @@ describe("book", () => {
     });
 
     assert(result.ok, "expected ok");
+
     expect(result.value.start).toStrictEqual(
       Temporal.Instant.from("2030-06-03T09:00:00Z")
     );
@@ -214,6 +215,7 @@ describe("book", () => {
       });
 
       assert(bare.ok && full.ok && nulls.ok, "expected ok");
+
       expect(bare.value).toStrictEqual({
         end: at(2),
         id: bare.value.id,

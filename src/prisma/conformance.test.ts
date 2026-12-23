@@ -378,6 +378,7 @@ function adapterTests(): void {
         });
 
         assert(!result.ok, "expected an error");
+
         expect(result.error).toMatchObject({
           _tag: "AdapterError",
           cause: {
@@ -663,6 +664,7 @@ function adapterTests(): void {
           const result = await scheduler.book({ ...slot, resourceId: roomA });
 
           assert(!result.ok, "expected an error");
+
           expect(result.error).toMatchObject({
             _tag: "AdapterError",
             cause: {
