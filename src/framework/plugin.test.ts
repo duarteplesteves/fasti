@@ -7,6 +7,7 @@ import {
   Fiber,
   Layer,
   Logger,
+  ManagedRuntime,
   References,
   Result as EffectResult,
 } from "effect";
@@ -149,14 +150,10 @@ const forms: readonly (readonly [string, string, () => NotesForm])[] = [
     "effect",
     () =>
       effectForm(
-        Effect.runSync(
-          Effect.provide(
-            Effect.gen(function* get() {
-              return (yield* NotesScheduler).notes;
-            }),
-            NotesScheduler.layer({ adapter: memoryAdapter(), schema })
-          )
-        )
+        // A runtime, never disposed: a scheduler refuses writes once its Layer is released.
+        ManagedRuntime.make(
+          NotesScheduler.layer({ adapter: memoryAdapter(), schema })
+        ).runSync(NotesScheduler).notes
       ),
   ],
   [
@@ -173,17 +170,12 @@ const forms: readonly (readonly [string, string, () => NotesForm])[] = [
     "effect",
     () =>
       effectForm(
-        Effect.runSync(
-          Effect.provide(
-            Effect.gen(function* get() {
-              return (yield* PromiseNotesScheduler).notes;
-            }),
-            PromiseNotesScheduler.layer({
-              adapter: memoryAdapter(),
-              schema: promiseSchema,
-            })
-          )
-        )
+        ManagedRuntime.make(
+          PromiseNotesScheduler.layer({
+            adapter: memoryAdapter(),
+            schema: promiseSchema,
+          })
+        ).runSync(PromiseNotesScheduler).notes
       ),
   ],
 ];

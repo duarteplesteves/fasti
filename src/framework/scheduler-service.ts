@@ -33,6 +33,7 @@ import { reschedule } from "./reschedule.js";
 import type { RescheduleError, RescheduleParams } from "./reschedule.js";
 import { transition } from "./transition.js";
 import type { TransitionAction, TransitionParams } from "./transition.js";
+import type { AdmitWrite } from "./write-lifecycle.js";
 import type { RunnableHook } from "./write-unit.js";
 
 /** What every Action runs with. */
@@ -48,6 +49,8 @@ export interface ActionContext<S extends AnySchema, Tx> {
   readonly busy: readonly BusySource[];
   /** The Plugins' Hooks in install order, then the developer's: what `writeUnit` runs. */
   readonly hooks: readonly RunnableHook<S, Tx>[];
+  /** What each write unit runs before it takes the Resource Lock. */
+  readonly admitWrite: AdmitWrite;
 }
 
 /** The installed Plugins' Policies, as written: a union. */
@@ -126,7 +129,7 @@ export type SchedulerService<
 /**
  * Validate Policy names and bind the Adapter eagerly, before any Layer setup.
  *
- * @returns A function that completes the Action context with the app's runnable Hooks and Policies.
+ * @returns A function that completes the Action context with the app's runnable Hooks and Policies, and its write admission.
  */
 export function prepareScheduler<S extends AnySchema, Tx>(
   schema: S,
@@ -148,9 +151,11 @@ export function prepareScheduler<S extends AnySchema, Tx>(
 
   return (
     hooks: readonly RunnableHook<S, Tx>[],
-    appPolicies: readonly RunnablePolicy<S>[]
+    appPolicies: readonly RunnablePolicy<S>[],
+    admitWrite: AdmitWrite
   ): ActionContext<S, Tx> => ({
     adapter: lifted,
+    admitWrite,
     busy,
     codec,
     hooks: [...pluginRuns, ...hooks],
