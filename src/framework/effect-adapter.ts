@@ -21,7 +21,7 @@ import type {
 import type { BookingRecord, ResourceIdOf } from "../adapter/records.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
-import { AdapterError } from "./errors.js";
+import { AdapterError, isAdapterError } from "./errors.js";
 
 /** The Adapter's reads, as Effects that fail with {@link AdapterError}. */
 export interface EffectReads<S extends AnySchema> {
@@ -147,7 +147,7 @@ function rejectionFor(cause: Cause.Cause<unknown>, rollback: Error): unknown {
     return Cause.squash(cause);
   }
 
-  return found.success instanceof AdapterError ? found.success.cause : rollback;
+  return isAdapterError(found.success) ? found.success.cause : rollback;
 }
 
 /**

@@ -61,6 +61,26 @@ export class AdapterError extends Error {
   }
 }
 
+/**
+ * Match the structural AdapterError excluded by LoadErrorOf, including errors from another package instance.
+ *
+ * @returns Whether a typed failure carries the Adapter's original rejection.
+ */
+export function isAdapterError(failure: unknown): failure is AdapterError {
+  return (
+    typeof failure === "object" &&
+    failure !== null &&
+    "_tag" in failure &&
+    failure._tag === "AdapterError" &&
+    "name" in failure &&
+    failure.name === "AdapterError" &&
+    "message" in failure &&
+    typeof failure.message === "string" &&
+    "cause" in failure &&
+    (!("stack" in failure) || typeof failure.stack === "string")
+  );
+}
+
 /** The developer's `also` refused; everything rolled back. */
 export interface Vetoed<E> {
   readonly _tag: "Vetoed";

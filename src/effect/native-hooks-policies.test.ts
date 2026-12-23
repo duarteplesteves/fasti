@@ -13,6 +13,7 @@ import type { Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { assert, describe, expect, expectTypeOf, it } from "vitest";
 
+import { defineAdapter } from "../adapter/contract.js";
 import type { Adapter } from "../adapter/contract.js";
 import { mintBookingId } from "../framework/booking-id.js";
 import {
@@ -22,7 +23,7 @@ import {
   definePolicy as definePlainPolicy,
   defineSchema,
 } from "../index.js";
-import type { Booking, PolicyViolation } from "../index.js";
+import type { AdapterError, Booking, PolicyViolation } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import { uuidIdResources } from "../test-utils/conformance-schemas.js";
 import { Scheduler, defineHook, definePlugin, definePolicy } from "./index.js";
@@ -354,6 +355,70 @@ describe("Effect-native Hooks and Policies", () => {
         { readonly _tag: "PolicyLoadError" }
       >
     >().toEqualTypeOf<PolicyLoadError<"creditLimit", CreditsUnavailable>>();
+  });
+
+  it("distinguish a foreign AdapterError from a Policy error with the same tag", async () => {
+    const foreign = Object.assign(new Error("The Adapter failed."), {
+      _tag: "AdapterError",
+      cause: new Error("db down"),
+      name: "AdapterError",
+    } as const) satisfies AdapterError;
+
+    const custom = { _tag: "AdapterError", offline: true } as const;
+
+    const inner = memoryAdapter();
+    const reasons: unknown[] = [];
+
+    const recording = defineAdapter<Tx, "records">((s) => {
+      const bound = inner(s);
+
+      return {
+        ...bound,
+        async withResourceLock(resourceId, work) {
+          try {
+            return await bound.withResourceLock(resourceId, work);
+          } catch (error) {
+            reasons.push(error);
+            throw error;
+          }
+        },
+      };
+    });
+
+    function bookWith<E>(failure: E) {
+      const policy = definePolicy(
+        schema,
+        { appliesTo: ["book"], name: "remote" },
+        () => Effect.fail(failure),
+        () => null
+      );
+
+      class Remote extends Scheduler<
+        Remote,
+        typeof schema,
+        Tx,
+        readonly [typeof policy]
+      >()("test/Remote") {}
+
+      return Remote.use((scheduler) => scheduler.book(slot)).pipe(
+        Effect.flip,
+        Effect.provide(
+          Remote.layer({ adapter: recording, policies: [policy], schema })
+        )
+      );
+    }
+
+    const failed = bookWith(foreign);
+    expectTypeOf<
+      Extract<Effect.Success<typeof failed>, { _tag: "PolicyLoadError" }>
+    >().toBeNever();
+    await expect(Effect.runPromise(failed)).resolves.toBe(foreign);
+    expect(reasons).toStrictEqual([foreign.cause]);
+    await expect(Effect.runPromise(bookWith(custom))).resolves.toStrictEqual({
+      _tag: "PolicyLoadError",
+      error: custom,
+      policy: "remote",
+    });
   });
 
   it("keep a read's failure an AdapterError, and give `load` only the two public reads", async () => {
