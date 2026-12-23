@@ -6,6 +6,7 @@
     "migrate": "node migrate.ts",
     "plain": "node plain.ts",
     "effect": "node effect.ts",
+    "credits": "node credits.ts",
     "typecheck": "tsc"
   },
   "dependencies": {

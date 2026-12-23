@@ -24,10 +24,18 @@ export const pack = pgTable("pack", {
   remaining: integer().notNull(),
 });
 
+/** Another of your own: which Booking took a credit from which pack, and what was left. */
+export const history = pgTable("credit_history", {
+  bookingId: uuid().primaryKey(),
+  packId: uuid().notNull(),
+  remaining: integer().notNull(),
+});
+
 /** The tables to migrate: fasti's, built from `schema`, and your own. */
 export const tables = {
   ...recordTables(schema),
   booking: bookingTable(schema),
+  history,
   pack,
 };
 

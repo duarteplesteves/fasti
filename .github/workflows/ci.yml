@@ -86,3 +86,4 @@ jobs:
           nub run migrate
           nub run plain
           nub run effect
+          nub run credits
