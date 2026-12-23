@@ -80,7 +80,7 @@ export interface DefineHookParams<
 > {
   /**
    * `"inTransaction"`: on the Action's transaction, after `also`; a throw rolls the whole write back, and the Action rejects with it.
-   * `"afterCommit"`: once, after the commit, awaited; a failure is logged and never changes the result.
+   * `"afterCommit"`: once, after the commit, awaited; a failure is reported and never changes the result.
    */
   readonly when: W;
   /** Write Action names, Transition edges, or `"*"` for every write Action. Reads never run Hooks. */

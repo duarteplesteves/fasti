@@ -206,7 +206,7 @@ export interface PromiseBusy<T extends Tables> {
 /**
  * A Promise-style Plugin Hook. It runs before the app's Hooks: `"inTransaction"` on the unit, after `also`, where it
  * can write its tables through `records` and a rejection rolls the whole write back; `"afterCommit"` once, after the
- * commit, where a rejection is logged.
+ * commit, where a rejection is reported.
  */
 export type PromiseHook<N extends string, A, T extends Tables> =
   | {

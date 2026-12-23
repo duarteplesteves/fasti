@@ -312,6 +312,37 @@ describe("Effect form diagnostics", () => {
     });
   });
 
+  it("log a database failure without the driver's error, which the caller gets", async () => {
+    const logs: LogEntry[] = [];
+    const driver = new Error("SENTINEL", { cause: { body: "SENTINEL" } });
+
+    const down = defineAdapter<undefined, "records">((s) => ({
+      ...memoryAdapter()(s),
+      withResourceLock: async () => await Promise.reject(driver),
+    }));
+
+    const exit = await run(logs, (s) => Effect.flip(s.book(slot)), {
+      adapter: down,
+    });
+
+    expect(exit).toMatchObject({ value: { cause: driver } });
+    expect(logs).toStrictEqual([
+      {
+        annotations: {
+          action: "book",
+          "fasti.callbackCount": 0,
+          "fasti.durationMs": anyMs,
+          "fasti.outcome": "failed",
+          "fasti.phase": "transaction",
+          request: "r1",
+        },
+        cause: Cause.empty,
+        logLevel: "Debug",
+        message: ["fasti: transaction completed"],
+      },
+    ]);
+  });
+
   it("survive a Logger that throws: the write commits and every Hook runs", async () => {
     const after: string[] = [];
 
@@ -438,6 +469,41 @@ describe("Effect form diagnostics", () => {
 
     expect(Exit.isSuccess(exit)).toBeTruthy();
     // `run` resolves once the Layer is released.
+    expect(logs.map((l) => l.annotations["fasti.outcome"])).toStrictEqual([
+      "entered",
+      "committed",
+    ]);
+  });
+
+  it("report no Hook failure when the caller is interrupted while a Hook runs", async () => {
+    const logs: LogEntry[] = [];
+    const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+
+    await run(
+      logs,
+      (s) =>
+        Effect.gen(function* interruptHook() {
+          const fiber = yield* Effect.forkChild(s.book(slot));
+
+          yield* Effect.promise(async () => {
+            await started.promise;
+          });
+          yield* Fiber.interrupt(fiber);
+          release.resolve(undefined);
+        }),
+      {
+        hooks: [
+          afterCommit("book", () =>
+            Effect.promise(async () => {
+              started.resolve(undefined);
+              await release.promise;
+            })
+          ),
+        ],
+      }
+    );
+
     expect(logs.map((l) => l.annotations["fasti.outcome"])).toStrictEqual([
       "entered",
       "committed",

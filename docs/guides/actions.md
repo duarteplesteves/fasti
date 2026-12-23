@@ -255,15 +255,15 @@ Every event has the `action` (`"book"`, `"blocks.create"`), a `phase` and an `ou
 | `phase`            | When                                             | `outcome`                                      | Also carries                                                                 |
 | ------------------ | ------------------------------------------------ | ---------------------------------------------- | ---------------------------------------------------------------------------- |
 | `transactionEntry` | Each time the transaction starts running         | `entered`                                      | `callbackAttempt`, `elapsedMs`                                               |
-| `transaction`      | Once, when it has committed or rolled back       | `committed`, `noOp`, `failed` or `rowChanged`  | `callbackCount`, `durationMs`, and `firstEntryMs` if it was ever entered     |
+| `transaction`      | Once per attempt at the Resource Lock, when it's over | `committed`, `noOp`, `failed` or `rowChanged`  | `callbackCount`, `durationMs`, and `firstEntryMs` if it was ever entered     |
 | `afterCommit`      | Each time an after-commit [Hook](./hooks.md) fails | `failed`                                     | `callbackAttempt`, `failure`: `failure`, `defect` or `interrupt`              |
 
 Reading them:
 
 - **A high `firstEntryMs`** is time spent before the transaction could start: waiting for the Resource Lock, a pooled connection or the database. fasti can't tell which.
 - **`callbackCount` above 1** means the Adapter reran the transaction, e.g. after a deadlock.
-- **`rowChanged`** means an outside write changed the Booking or Block first. fasti reads it again and starts over, up to 3 times; `rowAttempt` numbers these, from 1. It's absent on Actions that don't address a stored row, such as `book`.
-- **`noOp`** is a repeat `cancel`.
+- **`rowChanged`** means an outside write changed the Booking or Block first. fasti reads it again and starts over, up to 3 times; `rowAttempt` numbers these, from 1. Only `reschedule`, `cancel`, `transition`, `blocks.update` and `blocks.delete` carry it.
+- **`noOp`** means there was nothing to change: a repeat `cancel`, or a Plugin's [`NoOp`](./plugins.md#actions).
 - **`afterCommit`** means the write is saved. Repair what the Hook missed; don't retry the write.
 
 `durationMs` includes reruns, but not after-commit Hooks. Reads, and writes refused before they ask for the Resource Lock, such as `InvalidParams`, report nothing.

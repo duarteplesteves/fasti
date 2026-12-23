@@ -164,13 +164,13 @@ function transactionOutcome(
 }
 
 /**
- * Milliseconds since `startedAt`, on the caller's Clock.
+ * Milliseconds since `startedAt`, on the caller's Clock: its monotonic time, which a system clock change can't move.
  *
  * @returns An Effect of the elapsed time.
  */
 function msSince(startedAt: bigint): Effect.Effect<number> {
   return Effect.map(
-    Clock.currentTimeNanos,
+    Clock.monotonicTimeNanos,
     (now) => Number(now - startedAt) / 1e6
   );
 }
@@ -199,7 +199,7 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
       ...(rowAttempt !== null && { rowAttempt }),
     };
 
-    const startedAt = yield* Clock.currentTimeNanos;
+    const startedAt = yield* Clock.monotonicTimeNanos;
     let callbackCount = 0;
     let firstEntryMs: number | undefined;
 

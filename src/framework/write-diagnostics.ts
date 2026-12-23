@@ -4,9 +4,12 @@ import { Cause, Context, Effect } from "effect";
 interface DiagnosticCommon {
   /** The write Action, by name: `"book"`, `"notes.add"`. */
   readonly action: string;
-  /** From 1, and up each time an outside write changed the row and fasti started over. Absent on Actions that don't address a stored row, such as `book`. */
+  /** From 1, and up each time an outside write changed the row and fasti started over. Only on `reschedule`, `cancel`, `transition`, `blocks.update` and `blocks.delete`. */
   readonly rowAttempt?: number;
 }
+
+/** Why an after-commit Hook failed: a typed failure, a throw or rejection, or a self-interrupt. */
+type HookFailure = "failure" | "defect" | "interrupt";
 
 /** What a write Action reports about its transaction and after-commit Hooks. No ids, Developer Fields, error values or messages. */
 export type Diagnostic = DiagnosticCommon &
@@ -23,7 +26,7 @@ export type Diagnostic = DiagnosticCommon &
     | {
         /** The transaction is over: exactly one per Resource Lock taken or tried. */
         readonly phase: "transaction";
-        /** `noOp`: nothing to change, as on a repeat `cancel`. `rowChanged`: an outside write changed the row first. */
+        /** `noOp`: nothing to change, as on a repeat `cancel` or a Plugin's `NoOp`. `rowChanged`: an outside write changed the row first. */
         readonly outcome: "committed" | "noOp" | "failed" | "rowChanged";
         /** How many times the transaction was entered; 0 when it never was. */
         readonly callbackCount: number;
@@ -38,8 +41,7 @@ export type Diagnostic = DiagnosticCommon &
         readonly outcome: "failed";
         /** The transaction attempt that committed. */
         readonly callbackAttempt: number;
-        /** A typed failure, a throw or rejection, or a self-interrupt. */
-        readonly failure: "failure" | "defect" | "interrupt";
+        readonly failure: HookFailure;
       }
   );
 
@@ -63,9 +65,7 @@ export const PlainHandler = Context.Reference<DiagnosticHandler | null>(
  *
  * @returns The kind of failure.
  */
-export function failureKind(
-  cause: Cause.Cause<unknown>
-): "failure" | "defect" | "interrupt" {
+export function failureKind(cause: Cause.Cause<unknown>): HookFailure {
   if (Cause.hasDies(cause)) {
     return "defect";
   }

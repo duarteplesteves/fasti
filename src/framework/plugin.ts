@@ -244,7 +244,7 @@ export type PluginHookEvent<N extends string, A> =
 /**
  * A Plugin Hook, natively. It runs before the app's Hooks: `"inTransaction"` on the unit, after `also`, where it can
  * write its tables through `records` and a failure rolls the whole write back; `"afterCommit"` once, after the
- * commit, where a failure is logged.
+ * commit, where a failure is reported.
  */
 export type NativeHook<N extends string, A, T extends Tables> =
   | {

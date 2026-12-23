@@ -88,26 +88,12 @@ function outcomes(events: readonly Diagnostic[]) {
   return events.map(({ outcome }) => outcome);
 }
 
-type LockCall = <T>(run: () => Promise<T>, count: number) => Promise<T>;
-
-/** Wrap `inner` so `around` decides how each Resource Lock, numbered from 1, runs. */
-function locking(inner: Raw, around: LockCall): Raw {
-  return defineAdapter<undefined, "records">((s) => {
-    const bound = inner(s);
-    let count = 0;
-
-    return {
-      ...bound,
-      withResourceLock: async (id, work) => {
-        count += 1;
-
-        return await around(
-          async () => await bound.withResourceLock(id, work),
-          count
-        );
-      },
-    };
-  });
+/** Wrap `inner` so taking a Resource Lock rejects with `reason`. */
+function unlockable(inner: Raw, reason: Error): Raw {
+  return defineAdapter<undefined, "records">((s) => ({
+    ...inner(s),
+    withResourceLock: async () => await Promise.reject(reason),
+  }));
 }
 
 /** Wrap `inner` so the first unit of each lock rolls back after its work succeeds, then `next` decides: rerun, or reject. */
@@ -137,38 +123,19 @@ function failingCommit(inner: Raw, next: "rerun" | "reject", reason: Error) {
   });
 }
 
-/** An Adapter over which each of the first `times` locks after a seeded write first moves the row away and back. */
-async function churned(target: "booking" | "block", times: number) {
+/** A Booking and a Block, and an Adapter whose first `times` compare-and-sets find the row changed. */
+async function churned(times: number) {
   const inner = memoryAdapter();
   const outside = createScheduler({ adapter: inner, schema });
-
   const { id: bookingId } = unwrap(await outside.book(slot));
 
   const { id: blockId } = unwrap(
-    await outside.blocks.create({
-      end: at(5),
-      resourceId: room,
-      start: at(4),
-    })
+    await outside.blocks.create({ end: at(5), resourceId: room, start: at(4) })
   );
 
-  const adapter = locking(inner, async (run, count) => {
-    if (target === "booking" && count <= times) {
-      unwrap(
-        await outside.reschedule({
-          ...slot,
-          id: bookingId,
-          resourceId: count % 2 === 1 ? other : room,
-        })
-      );
-    }
-
-    return await run();
-  });
-
-  // A Block keeps its Resource, so its compare-and-set is what reports the change.
-  const stale = defineAdapter<undefined, "records">((s) => {
-    const bound = adapter(s);
+  const adapter = defineAdapter<undefined, "records">((s) => {
+    const bound = inner(s);
+    const changed = { ok: false, reason: "changed" } as const;
     let updates = 0;
 
     return {
@@ -179,11 +146,18 @@ async function churned(target: "booking" | "block", times: number) {
           async (locked) =>
             await work({
               ...locked,
+              updateBooking: async (params) => {
+                updates += 1;
+
+                return updates <= times
+                  ? changed
+                  : await locked.updateBooking(params);
+              },
               updateRecord: async (table, params) => {
                 updates += 1;
 
-                return target === "block" && updates <= times
-                  ? { ok: false, reason: "changed" }
+                return updates <= times
+                  ? changed
                   : await locked.updateRecord(table, params);
               },
             })
@@ -191,7 +165,7 @@ async function churned(target: "booking" | "block", times: number) {
     };
   });
 
-  return { adapter: stale, blockId, bookingId };
+  return { adapter, blockId, bookingId };
 }
 
 /** `[rowAttempt, callback number, outcome]` of each event. */
@@ -393,7 +367,7 @@ describe("a transaction summary", () => {
     const down = new Error("pool exhausted");
 
     const scheduler = schedulerOver(
-      locking(memoryAdapter(), async () => await Promise.reject(down)),
+      unlockable(memoryAdapter(), down),
       onDiagnostic
     );
 
@@ -590,10 +564,11 @@ describe("a row that an outside write changes", () => {
     throw new Error("mail server down");
   });
 
-  it("numbers each attempt on a Booking and a Block, restarting the callback count", async () => {
-    for (const target of ["booking", "block"] as const) {
+  it.each(["booking", "block"] as const)(
+    "numbers each attempt on a %s, restarting the callback count",
+    async (target) => {
       const { events, onDiagnostic } = recorder();
-      const { adapter, blockId, bookingId } = await churned(target, 1);
+      const { adapter, blockId, bookingId } = await churned(1);
       const scheduler = schedulerOver(adapter, onDiagnostic, [failingHook]);
 
       const result = await (target === "booking"
@@ -603,27 +578,31 @@ describe("a row that an outside write changes", () => {
       expect(result.ok).toBeTruthy();
       expect(attempts(events)).toStrictEqual(once);
     }
-  });
+  );
 
-  it("stops after three attempts, with the same AdapterError", async () => {
-    const { events, onDiagnostic } = recorder();
-    const { adapter, bookingId } = await churned("booking", 99);
+  it.each(["booking", "block"] as const)(
+    "stops after three attempts on a %s, with the same AdapterError",
+    async (target) => {
+      const { events, onDiagnostic } = recorder();
+      const { adapter, blockId, bookingId } = await churned(99);
+      const scheduler = schedulerOver(adapter, onDiagnostic);
 
-    const result = await schedulerOver(adapter, onDiagnostic).cancel({
-      id: bookingId,
-    });
+      const result = await (target === "booking"
+        ? scheduler.cancel({ id: bookingId })
+        : scheduler.blocks.update({ end: at(6), id: blockId, start: at(5) }));
 
-    expect(result).toMatchObject({
-      error: { _tag: "AdapterError" },
-      ok: false,
-    });
-    expect(attempts(events)).toStrictEqual(
-      [1, 2, 3].flatMap((n) => [
-        [n, 1, "entered"],
-        [n, 1, "rowChanged"],
-      ])
-    );
-  });
+      expect(result).toMatchObject({
+        error: { _tag: "AdapterError" },
+        ok: false,
+      });
+      expect(attempts(events)).toStrictEqual(
+        [1, 2, 3].flatMap((n) => [
+          [n, 1, "entered"],
+          [n, 1, "rowChanged"],
+        ])
+      );
+    }
+  );
 
   it("isn't what an `also` refusing with a lookalike `Retry` means", async () => {
     const { events, onDiagnostic } = recorder();
@@ -699,10 +678,7 @@ describe("privacy", () => {
       id: booked.id,
     });
 
-    const down = schedulerOver(
-      locking(inner, async () => await Promise.reject(provider)),
-      onDiagnostic
-    );
+    const down = schedulerOver(unlockable(inner, provider), onDiagnostic);
 
     await down.cancel({ id: booked.id });
 
