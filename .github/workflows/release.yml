@@ -27,7 +27,7 @@ jobs:
         with:
           node-version-file: .nvmrc # Node 26's bundled npm (>= 11.5) does the OIDC exchange
           registry-url: https://registry.npmjs.org
-      - uses: nubjs/setup-nub@8c7bade1432a9acf9a7ad169aa7288713d046161 # v0.6.2
+      - uses: nubjs/setup-nub@7341d10dc01f2243049abf5e69de75a77128604b # v0.6.3
         with:
           provision-node: false # setup-node above already reads .nvmrc
           nub-version: 0.11.2 # exact: the action downloads this binary unverified; bump by hand
@@ -41,6 +41,6 @@ jobs:
       - run: nub run publint
       - run: nub run attw
 
-      - uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+      - uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           publish-script: nub run release
