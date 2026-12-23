@@ -45,25 +45,31 @@ const slot = {
 } as const;
 
 /** Breaks on every edge into `missed`. */
-const intoMissed = definePolicy(schema, {
-  appliesTo: [{ to: "missed" }],
-  check: (candidate) => {
+const intoMissed = definePolicy(
+  schema,
+  {
+    appliesTo: [{ to: "missed" }],
+    name: "intoMissed",
+  },
+  (candidate) => {
     expectTypeOf(candidate).toEqualTypeOf<
       | TransitionCandidate<typeof schema, { from: "booked"; to: "missed" }>
       | TransitionCandidate<typeof schema, { from: "inProgress"; to: "missed" }>
     >();
 
     return { from: candidate.from };
-  },
-  name: "intoMissed",
-});
+  }
+);
 
 /** Breaks on `booked → missed` only. */
-const noShowOnly = definePolicy(schema, {
-  appliesTo: [{ from: "booked", to: "missed" }],
-  check: () => ({ reason: "too early" as const }),
-  name: "noShowOnly",
-});
+const noShowOnly = definePolicy(
+  schema,
+  {
+    appliesTo: [{ from: "booked", to: "missed" }],
+    name: "noShowOnly",
+  },
+  () => ({ reason: "too early" as const })
+);
 
 /** A memory Adapter with one booked Booking in `slot`. */
 async function seeded() {
@@ -187,11 +193,14 @@ describe("Policies on Transition edges", () => {
   });
 
   it("gives SlotConflict moving into a blocking Status over an overlap, before any Policy", async () => {
-    const intoBooked = definePolicy(schema, {
-      appliesTo: [{ to: "booked" }],
-      check: () => ({}),
-      name: "intoBooked",
-    });
+    const intoBooked = definePolicy(
+      schema,
+      {
+        appliesTo: [{ to: "booked" }],
+        name: "intoBooked",
+      },
+      () => ({})
+    );
 
     const { booking, adapter } = await seeded();
 
@@ -220,20 +229,23 @@ describe("Policies on Transition edges", () => {
   it("hands check the stored Booking and the edge, and load the stored range and the now that also sees", async () => {
     const seen: unknown[] = [];
 
-    const recorded = definePolicy(schema, {
-      appliesTo: [{ from: "booked", to: "missed" }],
-      check: (candidate, data: string) => {
-        seen.push(candidate);
-
-        return data === "ok" ? null : {};
+    const recorded = definePolicy(
+      schema,
+      {
+        appliesTo: [{ from: "booked", to: "missed" }],
+        name: "recorded",
       },
-      load: ({ from, now, resourceId, to }) => {
+      ({ from, now, resourceId, to }) => {
         seen.push({ from, now, resourceId, to });
 
         return "ok";
       },
-      name: "recorded",
-    });
+      (candidate, data: string) => {
+        seen.push(candidate);
+
+        return data === "ok" ? null : {};
+      }
+    );
 
     const { booking, adapter } = await seeded();
 
@@ -339,26 +351,35 @@ describe("Policy definition on edges", () => {
   it("throws on an undeclared edge, an edge into cancelled, and { to } with no declared edge into it", () => {
     const definitions = [
       () =>
-        definePolicy(schema, {
-          // @ts-expect-error -- booked → done isn't declared.
-          appliesTo: [{ from: "booked", to: "done" }],
-          check: () => null,
-          name: "undeclared",
-        }),
+        definePolicy(
+          schema,
+          {
+            // @ts-expect-error -- booked → done isn't declared.
+            appliesTo: [{ from: "booked", to: "done" }],
+            name: "undeclared",
+          },
+          () => null
+        ),
       () =>
-        definePolicy(schema, {
-          // @ts-expect-error -- edges into cancelled belong to cancel.
-          appliesTo: [{ to: "cancelled" }],
-          check: () => null,
-          name: "intoCancelled",
-        }),
+        definePolicy(
+          schema,
+          {
+            // @ts-expect-error -- edges into cancelled belong to cancel.
+            appliesTo: [{ to: "cancelled" }],
+            name: "intoCancelled",
+          },
+          () => null
+        ),
       () =>
-        definePolicy(uuidIdSchema, {
-          // @ts-expect-error -- uuidIdSchema declares no edge into booked.
-          appliesTo: [{ to: "booked" }],
-          check: () => null,
-          name: "noEdge",
-        }),
+        definePolicy(
+          uuidIdSchema,
+          {
+            // @ts-expect-error -- uuidIdSchema declares no edge into booked.
+            appliesTo: [{ to: "booked" }],
+            name: "noEdge",
+          },
+          () => null
+        ),
     ];
 
     for (const define of definitions) {

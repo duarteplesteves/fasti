@@ -1,3 +1,4 @@
+import type { Adapter, GroupsOf } from "../adapter/contract.js";
 import type { StatusOf } from "../adapter/records.js";
 import type { AnySchema, TransitionEdge } from "../schema/define-schema.js";
 import type { StatusCodec } from "../schema/status-codec.js";
@@ -8,7 +9,6 @@ import type { BookAlso, BookError, BookParams } from "./book.js";
 import type { Booking, ChangeAlso } from "./booking.js";
 import { cancel } from "./cancel.js";
 import type { CancelError, CancelParams, CancelValue } from "./cancel.js";
-import type { CreateSchedulerParams } from "./create-scheduler.js";
 import { liftAdapter } from "./effect-adapter.js";
 import type { EffectAdapter } from "./effect-adapter.js";
 import { findFirstSlot } from "./find-first-slot.js";
@@ -19,7 +19,6 @@ import type {
 import { findSlots } from "./find-slots.js";
 import type { FindSlotsAction, FindSlotsParams } from "./find-slots.js";
 import type { Form, PolicedWriteAction, WriteAction } from "./forms.js";
-import type { AnyHookOf } from "./hook.js";
 import type { BusySource } from "./occupancy.js";
 import {
   pluginActions,
@@ -28,14 +27,12 @@ import {
   pluginPolicies,
 } from "./plugin.js";
 import type { PluginActionsOf } from "./plugin.js";
-import { appPolicy } from "./policy-pass.js";
 import type { RunnablePolicy } from "./policy-pass.js";
-import type { AnyPolicyOf, ViolationFor } from "./policy.js";
+import type { AnyPolicyOf, LoadErrorFor, ViolationFor } from "./policy.js";
 import { reschedule } from "./reschedule.js";
 import type { RescheduleError, RescheduleParams } from "./reschedule.js";
 import { transition } from "./transition.js";
 import type { TransitionAction, TransitionParams } from "./transition.js";
-import { appHook } from "./write-unit.js";
 import type { RunnableHook } from "./write-unit.js";
 
 /** What every Action runs with. */
@@ -72,7 +69,7 @@ export type SchedulerActions<
     BookParams<S>,
     BookAlso<S, Tx>,
     Booking<S>,
-    BookError<S>,
+    BookError<S> | LoadErrorFor<P[number], "book">,
     ViolationFor<P[number] | PluginPolicy<S>, "book">
   >;
   /** Move a Booking in time or to another Resource, keeping its id and Status. */
@@ -81,7 +78,7 @@ export type SchedulerActions<
     RescheduleParams<S>,
     ChangeAlso<S, Tx>,
     Booking<S>,
-    RescheduleError<S>,
+    RescheduleError<S> | LoadErrorFor<P[number], "reschedule">,
     ViolationFor<P[number] | PluginPolicy<S>, "reschedule">
   >;
   /** Cancel a Booking, freeing its slot. Idempotent. */
@@ -90,7 +87,7 @@ export type SchedulerActions<
     CancelParams<S>,
     ChangeAlso<S, Tx>,
     CancelValue<S>,
-    CancelError<S>,
+    CancelError<S> | LoadErrorFor<P[number], "cancel">,
     ViolationFor<P[number] | PluginPolicy<S>, "cancel">
   >;
   /** Free slots on a Resource in a range, zoned in the caller's timezone. */
@@ -98,14 +95,18 @@ export type SchedulerActions<
     F,
     S,
     ViolationFor<P[number] | PluginPolicy<S>, "book">,
-    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">
+    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">,
+    LoadErrorFor<P[number], "book">,
+    LoadErrorFor<P[number], "reschedule">
   >;
   /** The earliest free slot across Resources, or `null`; a tie goes to the Resource listed first. */
   readonly findFirstSlot: FindFirstSlotAction<
     F,
     S,
     ViolationFor<P[number] | PluginPolicy<S>, "book">,
-    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">
+    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">,
+    LoadErrorFor<P[number], "book">,
+    LoadErrorFor<P[number], "reschedule">
   >;
 } & PluginActionsOf<S, Tx, F> &
   ([TransitionEdge<S>] extends [never]
@@ -123,46 +124,50 @@ export type SchedulerService<
 > = SchedulerActions<S, Tx, P, "effect">;
 
 /**
- * The Actions bound to a schema, an Adapter and Policies, Effect form, before either form types them: the built-ins in `base`, each installed Plugin's in `plugins` by name.
- * Throws on duplicate Policy names, across the Plugins' and the app's.
+ * Validate Policy names and bind the Adapter eagerly, before any Layer setup.
  *
- * @returns The bound Actions: `base` for the built-ins, `plugins` by Plugin name.
+ * @returns A function that completes the Action context with the app's runnable Hooks and Policies.
  */
-export function bindActions<
-  S extends AnySchema,
-  Tx,
-  P extends readonly AnyPolicyOf<S>[],
->(registered: CreateSchedulerParams<S, Tx, P>) {
-  const { adapter, schema } = registered;
-  // Widened from the caller's P: only the types need the tuple.
-  const policies: readonly AnyPolicyOf<S>[] = registered.policies ?? [];
-  const hooks: readonly AnyHookOf<S, Tx>[] = registered.hooks ?? [];
-
+export function prepareScheduler<S extends AnySchema, Tx>(
+  schema: S,
+  adapter: Adapter<Tx, GroupsOf<S>>,
+  policies: readonly { readonly name: string }[]
+) {
   const first = pluginPolicies<S>(schema.plugins);
-
   const names = [...first, ...policies].map((p) => p.name);
   const duplicate = names.find((n, i) => names.indexOf(n) !== i);
 
-  // Plain-JS callers can get past UniqueNames and InstallablePlugins.
   if (duplicate !== undefined) {
     throw new Error(`fasti: two Policies are named ${duplicate}`);
   }
 
   const lifted = liftAdapter(adapter(schema));
+  const pluginRuns = pluginHooks<S, Tx>(schema.plugins, lifted);
+  const busy = pluginBusy(schema.plugins);
+  const codec = statusCodec(schema);
 
-  const ctx: ActionContext<S, Tx> = {
+  return (
+    hooks: readonly RunnableHook<S, Tx>[],
+    appPolicies: readonly RunnablePolicy<S>[]
+  ): ActionContext<S, Tx> => ({
     adapter: lifted,
-    codec: statusCodec(schema),
-    busy: pluginBusy(schema.plugins),
-    hooks: [
-      ...pluginHooks<S, Tx>(schema.plugins, lifted),
-      ...hooks.map(appHook),
-    ],
+    busy,
+    codec,
+    hooks: [...pluginRuns, ...hooks],
     pluginPolicies: first,
-    policies: policies.map(appPolicy),
+    policies: appPolicies,
     schema,
-  };
+  });
+}
 
+/**
+ * Bind both scheduler forms to the same runnable definitions.
+ *
+ * @returns The built-in Actions and the installed Plugins' Actions by name.
+ */
+export function bindActions<S extends AnySchema, Tx>(
+  ctx: ActionContext<S, Tx>
+) {
   const base = {
     book: (params: BookParams<S>) => book(ctx, params),
     cancel: (params: CancelParams<S>) => cancel(ctx, params),
@@ -178,18 +183,16 @@ export function bindActions<
 }
 
 /**
- * Bind the Actions to a schema, an Adapter and Policies, Effect form. Throws on duplicate Policy names, across the Plugins' and the app's.
+ * Bind the Effect form, typed by the Policies tuple P.
  *
  * @returns The scheduler in Effect form.
  */
 export function makeScheduler<
   S extends AnySchema,
   Tx,
-  const P extends readonly AnyPolicyOf<S>[],
->(
-  registered: CreateSchedulerParams<S, Tx, P>
-): SchedulerActions<S, Tx, P, "effect"> {
-  const { base, plugins } = bindActions<S, Tx, P>(registered);
+  P extends readonly AnyPolicyOf<S>[],
+>(ctx: ActionContext<S, Tx>): SchedulerActions<S, Tx, P, "effect"> {
+  const { base, plugins } = bindActions(ctx);
 
   // Plugin names never take a scheduler key (defineSchema checks), so nothing here is overwritten.
   // SAFETY: each Action takes an optional Effect-form `also` and merges its value as WithAlso describes.

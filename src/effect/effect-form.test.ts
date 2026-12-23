@@ -509,11 +509,14 @@ describe("Effect form transition", () => {
   });
 });
 
-const closed = definePolicy(schema, {
-  appliesTo: ["book"],
-  check: () => ({ reason: "closed" }),
-  name: "closed",
-});
+const closed = definePolicy(
+  schema,
+  {
+    appliesTo: ["book"],
+    name: "closed",
+  },
+  () => ({ reason: "closed" })
+);
 
 const policies = [closed] as const;
 
@@ -584,14 +587,17 @@ describe("Effect form Policies", () => {
     const frozen = Temporal.Instant.from("2031-01-01T00:00:00Z");
     const seen: Temporal.Instant[] = [];
 
-    const watching = definePolicy(schema, {
-      appliesTo: ["book"],
-      check: () => null,
-      load: ({ now }) => {
+    const watching = definePolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "watching",
+      },
+      ({ now }) => {
         seen.push(now);
       },
-      name: "watching",
-    });
+      () => null
+    );
 
     class WatchingScheduler extends Scheduler<
       WatchingScheduler,
@@ -636,10 +642,13 @@ describe("Effect form Policies", () => {
     const settled = Promise.withResolvers<undefined>();
     const afterRead = vi.fn<() => void>();
 
-    const reading = definePolicy(schema, {
-      appliesTo: ["book"],
-      check: () => null,
-      load: async ({ reads }) => {
+    const reading = definePolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "reading",
+      },
+      async ({ reads }) => {
         started.resolve(undefined);
         await release.promise;
 
@@ -650,8 +659,8 @@ describe("Effect form Policies", () => {
           settled.resolve(undefined);
         }
       },
-      name: "reading",
-    });
+      () => null
+    );
 
     class ReadingScheduler extends Scheduler<
       ReadingScheduler,
@@ -777,6 +786,17 @@ describe("Effect form Policies", () => {
     expectTypeOf(BareScheduler.layer).toBeCallableWith({ adapter, schema });
   });
 
+  it("binds the Adapter at registration, not on each Layer build", async () => {
+    const params = { adapter: memoryAdapter(), schema };
+    const bind = vi.spyOn(params, "adapter");
+    const live = AppScheduler.layer(params);
+    expect(bind).toHaveBeenCalledExactlyOnceWith(schema);
+
+    await Effect.runPromise(Effect.provide(AppScheduler, live));
+    await Effect.runPromise(Effect.provide(AppScheduler, live));
+    expect(bind).toHaveBeenCalledOnce();
+  });
+
   it("still refuses duplicate Policy names on layer", () => {
     class TwiceScheduler extends Scheduler<
       TwiceScheduler,
@@ -824,20 +844,28 @@ describe("Effect form Hooks", () => {
     const log: unknown[] = [];
 
     const hooks = [
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: ({ action }) => {
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
+        },
+        ({ action }) => {
           log.push(`after ${action}`);
+        }
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "inTransaction",
         },
-        when: "afterCommit",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: ({ action, tx }) => {
+        ({ action, tx }) => {
           log.push(`in ${action}`, tx);
-        },
-        when: "inTransaction",
-      }),
+        }
+      ),
     ];
 
     const exit = await Effect.runPromiseExit(
@@ -873,16 +901,24 @@ describe("Effect form Hooks", () => {
     const ran = vi.fn<() => void>();
 
     const hooks = [
-      defineHook(schema, adapter, {
-        appliesTo: "*",
-        run: ran,
-        when: "inTransaction",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: "*",
-        run: ran,
-        when: "afterCommit",
-      }),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: "*",
+          when: "inTransaction",
+        },
+        ran
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: "*",
+          when: "afterCommit",
+        },
+        ran
+      ),
     ];
 
     const exit = await Effect.runPromiseExit(
@@ -911,18 +947,26 @@ describe("Effect form Hooks", () => {
     const after = vi.fn<() => void>();
 
     const hooks = [
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: () => {
-          throw thrown;
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "inTransaction",
         },
-        when: "inTransaction",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: after,
-        when: "afterCommit",
-      }),
+        () => {
+          throw thrown;
+        }
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
+        },
+        after
+      ),
     ];
 
     const exit = await Effect.runPromiseExit(
@@ -949,18 +993,26 @@ describe("Effect form Hooks", () => {
     const second = vi.fn<() => void>();
 
     const hooks = [
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: () => {
-          throw new Error("mail server down");
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
         },
-        when: "afterCommit",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: second,
-        when: "afterCommit",
-      }),
+        () => {
+          throw new Error("mail server down");
+        }
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
+        },
+        second
+      ),
     ];
 
     const exit = await Effect.runPromiseExit(
@@ -992,20 +1044,28 @@ describe("Effect form Hooks", () => {
     const second = vi.fn<() => void>();
 
     const hooks = [
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: async () => {
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
+        },
+        async () => {
           started.resolve(undefined);
           // Never settles: only the interrupt ends it.
           await Promise.withResolvers<undefined>().promise;
+        }
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
         },
-        when: "afterCommit",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: second,
-        when: "afterCommit",
-      }),
+        second
+      ),
     ];
 
     const exit = await Effect.runPromise(
@@ -1043,21 +1103,29 @@ describe("Effect form Hooks", () => {
     const second = vi.fn<() => void>();
 
     const hooks = [
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: () => {
-          throw new Error("mail server down");
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
         },
-        when: "afterCommit",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: () => {
+        () => {
+          throw new Error("mail server down");
+        }
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
+        },
+        () => {
           second();
           ran.resolve(undefined);
-        },
-        when: "afterCommit",
-      }),
+        }
+      ),
     ];
 
     const exit = await Effect.runPromise(
@@ -1115,30 +1183,35 @@ describe("Effect form Hooks", () => {
     /** Type-checked only: never called. */
     function layersOver(dbAdapter: Adapter<DbTx, "records">) {
       const adapter = memoryAdapter();
-      const elsewhere = { appliesTo: ["book"], run: () => {} } as const;
 
-      const afterCommit = defineHook(schema, dbAdapter, {
-        ...elsewhere,
-        when: "afterCommit",
-      });
+      const afterCommit = defineHook(
+        schema,
+        dbAdapter,
+        { appliesTo: ["book"], when: "afterCommit" },
+        () => {}
+      );
 
-      const inTransaction = defineHook(schema, dbAdapter, {
-        ...elsewhere,
-        when: "inTransaction",
-      });
+      const inTransaction = defineHook(
+        schema,
+        dbAdapter,
+        { appliesTo: ["book"], when: "inTransaction" },
+        () => {}
+      );
 
       return [
         AppScheduler.layer({ adapter, hooks: [afterCommit], schema }),
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the refused call infers the registry, which holds `unknown`.
         AppScheduler.layer({
           adapter,
           // @ts-expect-error -- its `tx` is another Adapter's.
           hooks: [inTransaction],
           schema,
         }),
-      ];
+      ] as const;
     }
 
-    expectTypeOf(layersOver).returns.items.toEqualTypeOf<
+    // The refused call's type is moot: only the accepted one's is pinned.
+    expectTypeOf<ReturnType<typeof layersOver>[0]>().toEqualTypeOf<
       Layer.Layer<AppScheduler>
     >();
   });
@@ -1146,11 +1219,15 @@ describe("Effect form Hooks", () => {
   it("leave the Action types as they are: a layer with `hooks` gives the same Service", async () => {
     const adapter = memoryAdapter();
 
-    const hook = defineHook(schema, adapter, {
-      appliesTo: "*",
-      run: () => {},
-      when: "afterCommit",
-    });
+    const hook = defineHook(
+      schema,
+      adapter,
+      {
+        appliesTo: "*",
+        when: "afterCommit",
+      },
+      () => {}
+    );
 
     const exit = await Effect.runPromiseExit(
       Effect.provide(

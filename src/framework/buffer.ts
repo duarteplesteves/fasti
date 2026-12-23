@@ -74,15 +74,40 @@ export function buffer<
   const { isBlocking } = statusCodec(schema);
   const pad = minimum * 60_000;
 
-  return definePolicy<
-    S,
-    N,
-    T,
-    BufferDetail,
-    readonly (ConflictingBooking & MsRange)[]
-  >(schema, {
-    appliesTo,
-    check: (candidate, nearby) => {
+  return definePolicy(
+    schema,
+    {
+      appliesTo,
+      // SAFETY: `name` is N, or "buffer" when N is left at its default.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
+      name: name as N,
+    },
+    async ({
+      from,
+      reads,
+      resourceId,
+      to,
+    }): Promise<readonly (ConflictingBooking & MsRange)[]> => {
+      const bookings = await reads.listBookings({
+        overlapping: {
+          from: from.subtract({ minutes: minimum }),
+          to: to.add({ minutes: minimum }),
+        },
+        resourceId,
+      });
+
+      return bookings
+        .filter((b) => isBlocking(b.status))
+        .map(({ end, id, start }) => ({
+          end,
+          endMs: end.epochMilliseconds,
+          id,
+          kind: "booking" as const,
+          start,
+          startMs: start.epochMilliseconds,
+        }));
+    },
+    (candidate, nearby) => {
       const { end, self, start } =
         candidate.action === "transition"
           ? { ...candidate.booking, self: candidate.booking.id }
@@ -109,29 +134,6 @@ export function buffer<
         }));
 
       return first === undefined ? null : { conflicts: [first, ...rest] };
-    },
-    load: async ({ from, reads, resourceId, to }) => {
-      const bookings = await reads.listBookings({
-        overlapping: {
-          from: from.subtract({ minutes: minimum }),
-          to: to.add({ minutes: minimum }),
-        },
-        resourceId,
-      });
-
-      return bookings
-        .filter((b) => isBlocking(b.status))
-        .map(({ end, id, start }) => ({
-          end,
-          endMs: end.epochMilliseconds,
-          id,
-          kind: "booking" as const,
-          start,
-          startMs: start.epochMilliseconds,
-        }));
-    },
-    // SAFETY: `name` is N, or "buffer" when N is left at its default.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
-    name: name as N,
-  });
+    }
+  );
 }

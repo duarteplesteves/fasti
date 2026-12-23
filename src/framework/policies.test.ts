@@ -70,11 +70,14 @@ const noCalls = defineAdapter<undefined, "records">(() => ({
 }));
 
 /** A Policy that always breaks, with a fixed detail. */
-const closed = definePolicy(schema, {
-  appliesTo: ["book"],
-  check: () => ({ reason: "closed" }),
-  name: "closed",
-});
+const closed = definePolicy(
+  schema,
+  {
+    appliesTo: ["book"],
+    name: "closed",
+  },
+  () => ({ reason: "closed" })
+);
 
 describe("without policies", () => {
   it("books, reschedules and cancels as with policies: [], the Invariants and availability still applying", async () => {
@@ -209,20 +212,23 @@ describe("Policies on book", () => {
     const loads: unknown[] = [];
     const seen: Temporal.Instant[] = [];
 
-    const recorded = definePolicy(schema, {
-      appliesTo: ["book"],
-      check: (candidate, data: string) => {
-        seen.push(candidate.now);
-
-        return data === "ok" ? null : { data };
+    const recorded = definePolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "recorded",
       },
-      load: ({ from, now, resourceId, to }) => {
+      ({ from, now, resourceId, to }) => {
         loads.push({ from, now, resourceId, to });
 
         return "ok";
       },
-      name: "recorded",
-    });
+      (candidate, data: string) => {
+        seen.push(candidate.now);
+
+        return data === "ok" ? null : { data };
+      }
+    );
 
     const result = await createScheduler({
       adapter: await seeded(),
@@ -264,12 +270,15 @@ describe("Policies on book", () => {
       };
     });
 
-    const reading = definePolicy(schema, {
-      appliesTo: ["book"],
-      check: () => null,
-      load: async ({ reads }) => await reads.getBooking(mintBookingId()),
-      name: "reading",
-    });
+    const reading = definePolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "reading",
+      },
+      async ({ reads }) => await reads.getBooking(mintBookingId()),
+      () => null
+    );
 
     const result = await createScheduler({
       adapter,
@@ -285,22 +294,28 @@ describe("Policies on book", () => {
 
   it.each([
     {
-      policy: definePolicy(schema, {
-        appliesTo: ["book"],
-        check: () => null,
-        load: async () => await Promise.reject(new Error("load bug")),
-        name: "loadThrows",
-      }),
+      policy: definePolicy(
+        schema,
+        {
+          appliesTo: ["book"],
+          name: "loadThrows",
+        },
+        async () => await Promise.reject(new Error("load bug")),
+        () => null
+      ),
       thrown: "load bug",
     },
     {
-      policy: definePolicy(schema, {
-        appliesTo: ["book"],
-        check: () => {
-          throw new Error("check bug");
+      policy: definePolicy(
+        schema,
+        {
+          appliesTo: ["book"],
+          name: "checkThrows",
         },
-        name: "checkThrows",
-      }),
+        () => {
+          throw new Error("check bug");
+        }
+      ),
       thrown: "check bug",
     },
   ])(
@@ -479,15 +494,18 @@ describe("relax on book", () => {
 function closedFor<const T extends "reschedule" | "cancel">(appliesTo: T) {
   const seen: unknown[] = [];
 
-  const policy = definePolicy(schema, {
-    appliesTo: [appliesTo],
-    check: (candidate) => {
+  const policy = definePolicy(
+    schema,
+    {
+      appliesTo: [appliesTo],
+      name: "closed",
+    },
+    (candidate) => {
       seen.push(candidate);
 
       return { reason: "closed" };
-    },
-    name: "closed",
-  });
+    }
+  );
 
   return { policy, seen };
 }
@@ -640,18 +658,21 @@ describe("Policies on cancel", () => {
     const loads: unknown[] = [];
     const seen: unknown[] = [];
 
-    const recorded = definePolicy(schema, {
-      appliesTo: ["cancel"],
-      check: (candidate) => {
+    const recorded = definePolicy(
+      schema,
+      {
+        appliesTo: ["cancel"],
+        name: "recorded",
+      },
+      ({ from, resourceId, to }) => {
+        loads.push({ from, resourceId, to });
+      },
+      (candidate) => {
         seen.push(candidate);
 
         return { reason: "closed" };
-      },
-      load: ({ from, resourceId, to }) => {
-        loads.push({ from, resourceId, to });
-      },
-      name: "recorded",
-    });
+      }
+    );
 
     const { adapter, booking } = await withBooking();
 
@@ -732,15 +753,18 @@ describe("Policies on cancel", () => {
 
     let checks = 0;
 
-    const counted = definePolicy(started, {
-      appliesTo: ["cancel"],
-      check: () => {
+    const counted = definePolicy(
+      started,
+      {
+        appliesTo: ["cancel"],
+        name: "counted",
+      },
+      () => {
         checks += 1;
 
         return { reason: "closed" };
-      },
-      name: "counted",
-    });
+      }
+    );
 
     const scheduler = createScheduler({
       adapter: memoryAdapter(),
@@ -801,20 +825,26 @@ describe("Policies on cancel", () => {
 describe("Policy definition", () => {
   it("throws on an empty appliesTo, and on an app Policy named like availability()'s", () => {
     expect(() =>
-      definePolicy(schema, {
-        // @ts-expect-error -- appliesTo is non-empty by type.
-        appliesTo: [],
-        check: () => null,
-        name: "nowhere",
-      })
+      definePolicy(
+        schema,
+        {
+          // @ts-expect-error -- appliesTo is non-empty by type.
+          appliesTo: [],
+          name: "nowhere",
+        },
+        () => null
+      )
     ).toThrow("at least one Action");
 
     // `availability` is availability()'s Policy now: the clash is found when the scheduler is built.
-    const clash = definePolicy(schema, {
-      appliesTo: ["book"],
-      check: () => null,
-      name: "availability",
-    });
+    const clash = definePolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "availability",
+      },
+      () => null
+    );
 
     expect(() =>
       createScheduler({

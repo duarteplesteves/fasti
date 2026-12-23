@@ -256,15 +256,15 @@ A Policy is a rule about when a booking change is allowed. Use the prebuilt `not
 ```typescript
 import { createScheduler, definePolicy, notice } from "@fastijs/scheduler";
 
-const onTheHour = definePolicy(schema, {
-  name: "onTheHour",
-  appliesTo: ["book"],
+const onTheHour = definePolicy(
+  schema,
+  { name: "onTheHour", appliesTo: ["book"] },
   // null passes; anything else is the reason it failed.
-  check: ({ start }) => {
+  ({ start }) => {
     const { minute } = start.toZonedDateTimeISO("Europe/Lisbon");
     return minute === 0 ? null : { minute };
   },
-});
+);
 
 const scheduler = createScheduler({
   adapter,
@@ -362,13 +362,14 @@ const result = await scheduler.book({
 `also` runs on one call. A Hook is registered once and runs on every change, wherever it was made:
 
 ```typescript
-const confirm = defineHook(schema, adapter, {
-  when: "afterCommit", // or "inTransaction", with your `tx`
-  appliesTo: ["book"],
-  run: async ({ booking }) => {
+const confirm = defineHook(
+  schema,
+  adapter,
+  { when: "afterCommit", appliesTo: ["book"] }, // or "inTransaction", with your `tx`
+  async ({ booking }) => {
     await sendConfirmation(booking);
   },
-});
+);
 
 const scheduler = createScheduler({ adapter, hooks: [confirm], schema });
 ```

@@ -68,13 +68,17 @@ describe("in-transaction Hooks on book", () => {
   it("get { action, booking, tx, now }, the Booking as saved", async () => {
     const seen: (SeenBook & { readonly tx: undefined })[] = [];
 
-    const hook = defineHook(schema, adapter, {
-      appliesTo: ["book"],
-      run: (event) => {
-        seen.push(event);
+    const hook = defineHook(
+      schema,
+      adapter,
+      {
+        appliesTo: ["book"],
+        when: "inTransaction",
       },
-      when: "inTransaction",
-    });
+      (event) => {
+        seen.push(event);
+      }
+    );
 
     const { scheduler } = await setup([hook]);
 
@@ -99,15 +103,19 @@ describe("after-commit Hooks on book", () => {
     const reads = raw(schema);
     const seen: { readonly event: SeenBook; readonly stored: unknown }[] = [];
 
-    const hook = defineHook(schema, adapter, {
-      appliesTo: ["book"],
-      run: async (event) => {
+    const hook = defineHook(
+      schema,
+      adapter,
+      {
+        appliesTo: ["book"],
+        when: "afterCommit",
+      },
+      async (event) => {
         // A tick first: book must await the Hook, not just start it.
         await Promise.resolve();
         seen.push({ event, stored: await reads.getBooking(event.booking.id) });
-      },
-      when: "afterCommit",
-    });
+      }
+    );
 
     const { scheduler } = await setup([hook], raw);
 
@@ -137,26 +145,42 @@ describe("Hook order", () => {
     }
 
     const hooks = [
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: push("after1"),
-        when: "afterCommit",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: push("in1"),
-        when: "inTransaction",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: push("after2"),
-        when: "afterCommit",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: push("in2"),
-        when: "inTransaction",
-      }),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
+        },
+        push("after1")
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "inTransaction",
+        },
+        push("in1")
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
+        },
+        push("after2")
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "inTransaction",
+        },
+        push("in2")
+      ),
     ];
 
     const { scheduler } = await setup(hooks);
@@ -178,20 +202,28 @@ describe("Hook order", () => {
     const log: string[] = [];
 
     const hooks = [
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: () => {
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "inTransaction",
+        },
+        () => {
           log.push("inTransaction");
+        }
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
         },
-        when: "inTransaction",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: () => {
+        () => {
           log.push("afterCommit");
-        },
-        when: "afterCommit",
-      }),
+        }
+      ),
     ];
 
     const { scheduler } = await setup(hooks);
@@ -230,16 +262,24 @@ describe("Hook failures", () => {
       const after = vi.fn<() => void>();
 
       const { reads, scheduler } = await setup([
-        defineHook(schema, adapter, {
-          appliesTo: ["book"],
-          run,
-          when: "inTransaction",
-        }),
-        defineHook(schema, adapter, {
-          appliesTo: ["book"],
-          run: after,
-          when: "afterCommit",
-        }),
+        defineHook(
+          schema,
+          adapter,
+          {
+            appliesTo: ["book"],
+            when: "inTransaction",
+          },
+          run
+        ),
+        defineHook(
+          schema,
+          adapter,
+          {
+            appliesTo: ["book"],
+            when: "afterCommit",
+          },
+          after
+        ),
       ]);
 
       await expect(scheduler.book(slot)).rejects.toBe(thrown);
@@ -260,18 +300,26 @@ describe("Hook failures", () => {
     const second = vi.fn<() => void>();
 
     const { scheduler } = await setup([
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: () => {
-          throw new Error("mail server down");
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
         },
-        when: "afterCommit",
-      }),
-      defineHook(schema, adapter, {
-        appliesTo: ["book"],
-        run: second,
-        when: "afterCommit",
-      }),
+        () => {
+          throw new Error("mail server down");
+        }
+      ),
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo: ["book"],
+          when: "afterCommit",
+        },
+        second
+      ),
     ]);
 
     const booking = unwrap(await scheduler.book(slot));
@@ -292,22 +340,30 @@ describe("Hook types", () => {
     /** Type-checked only: never called. */
     function hooksOver(dbAdapter: Adapter<DbTx, "records">) {
       return [
-        defineHook(schema, dbAdapter, {
-          appliesTo: ["book"],
-          run: (event) => {
+        defineHook(
+          schema,
+          dbAdapter,
+          {
+            appliesTo: ["book"],
+            when: "inTransaction",
+          },
+          (event) => {
             expectTypeOf(event.tx).toEqualTypeOf<TxOf<typeof dbAdapter>>();
             expectTypeOf(event.action).toEqualTypeOf<"book">();
+          }
+        ),
+        defineHook(
+          schema,
+          dbAdapter,
+          {
+            appliesTo: ["book"],
+            when: "afterCommit",
           },
-          when: "inTransaction",
-        }),
-        defineHook(schema, dbAdapter, {
-          appliesTo: ["book"],
-          run: (event) => {
+          (event) => {
             expectTypeOf(event).not.toHaveProperty("tx");
             expectTypeOf(event.action).toEqualTypeOf<"book">();
-          },
-          when: "afterCommit",
-        }),
+          }
+        ),
       ];
     }
 

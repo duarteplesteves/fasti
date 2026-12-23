@@ -70,6 +70,46 @@ const paid = Effect.gen(function* bookPaid() {
 // Fails with { _tag: "Vetoed", reason: "no credits left" } when the pack is empty.
 ```
 
+## Hooks and Policies with your services
+
+`defineHook` and `definePolicy` from `@fastijs/scheduler/effect` take a handler, or a Policy's `load`, that returns an Effect. Pass it directly, or an Effect that obtains stable services and returns it. `layer` runs that outer Effect once per build, so its services and failures become the Layer's; the handler runs on the call's fiber, with its Clock, span and log annotations, and no nested runtime:
+
+```typescript
+import { Effect, Layer } from "effect";
+import { Scheduler, defineHook, definePolicy } from "@fastijs/scheduler/effect";
+
+const creditLimit = definePolicy(
+  schema,
+  { name: "creditLimit", appliesTo: ["book"] },
+  Effect.gen(function* () {
+    const credits = yield* Credits;
+    return ({ resourceId }) => credits.remaining(resourceId);
+  }),
+  (_candidate, left) => (left > 0 ? null : { left }),
+);
+
+const confirm = defineHook(
+  schema,
+  adapter,
+  { when: "afterCommit", appliesTo: ["book"] },
+  Effect.gen(function* () {
+    const mailer = yield* Mailer;
+    return ({ booking }) => mailer.send(booking.id);
+  }),
+);
+
+const policies = [creditLimit] as const;
+
+class AppScheduler extends Scheduler<AppScheduler, typeof schema, TxOf<typeof adapter>, typeof policies>()(
+  "app/Scheduler"
+) {}
+
+// Layer<AppScheduler, never, Credits | Mailer>: leaving either unprovided is a type error.
+const live = AppScheduler.layer({ adapter, schema, policies, hooks: [confirm] });
+```
+
+A failure of `creditLimit`'s `load` other than `AdapterError` fails `book` as `PolicyLoadError`, never a refusal: see [Effect-native Policies](./policies.md#effect-native-policies) and [Effect-native Hooks](./hooks.md#effect-native-hooks).
+
 ## Interruption
 
 Interrupting the fiber doesn't cancel a unit of work already running in the Adapter: it finishes, then commits or rolls back. After a commit, its after-commit [Hooks](./hooks.md) run in the background.

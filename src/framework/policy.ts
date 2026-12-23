@@ -3,7 +3,9 @@ import type { ResourceIdOf } from "../adapter/records.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema, TransitionEdge } from "../schema/define-schema.js";
 import type { Booking } from "./booking.js";
+import type { AnyEffectPolicyOf, LoadErrorOf } from "./effect-policy.js";
 import type { PolicyViolation } from "./errors.js";
+import type { PlainResult, SyncResult } from "./result-guards.js";
 import {
   checkEdgeTargets,
   isNamedTarget,
@@ -123,8 +125,9 @@ export interface Policy<
   readonly check: (candidate: CandidateFor<S, T>, data: Data) => D | null;
 }
 
-/** Any Policy over schema `S`, as the registry holds it. */
-export interface AnyPolicyOf<S extends AnySchema> {
+/** Any plain Policy over schema `S`: what `createScheduler`'s `policies` takes. `form` is absent, so an Effect-native Policy doesn't fit. */
+export interface AnyPlainPolicyOf<S extends AnySchema> {
+  readonly form?: never;
   readonly name: string;
   readonly appliesTo: readonly PolicyTarget<S>[];
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `Data`, opaque to the registry.
@@ -132,6 +135,11 @@ export interface AnyPolicyOf<S extends AnySchema> {
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `D`, opaque to the registry.
   readonly check: (candidate: never, data: never) => unknown;
 }
+
+/** Any Policy over schema `S`, plain or Effect-native, as the registry holds it. */
+export type AnyPolicyOf<S extends AnySchema> =
+  | AnyPlainPolicyOf<S>
+  | AnyEffectPolicyOf<S>;
 
 /** What a broken Policy reports. */
 export interface Violation<N extends string, D> {
@@ -177,6 +185,9 @@ type Applies<P, A> = P extends {
 
 /** Every Violation `A` (an Action, or declared edges) can report: each applicable Policy's in union `P`. */
 export type ViolationFor<P, A> = ViolationOf<Applies<P, A>>;
+
+/** Every `PolicyLoadError` `A` (an Action, or declared edges) can fail with: each applicable Effect-native Policy's, relaxed or not. */
+export type LoadErrorFor<P, A> = LoadErrorOf<Applies<P, A>>;
 
 /** The names a `relax` value `X` may list; `never` without `relax`. */
 export type RelaxedNames<X> = X extends readonly (infer N)[] ? N : never;
@@ -240,59 +251,32 @@ export type UniqueNames<
     : UniqueNames<Rest, Seen | H["name"]>
   : unknown;
 
-/** Params of {@link definePolicy}. */
+/** Params of {@link definePolicy}: its name and targets. Its `load` and `check` come next, as their own arguments. */
 export interface DefinePolicyParams<
   S extends AnySchema,
   N extends string,
   T extends PolicyTarget<S>,
-  D,
-  Data,
 > {
   /** Unique per scheduler, across the app's Policies and the installed Plugins'. */
   readonly name: N;
   /** The Actions and declared Transition edges that run it; at least one. */
   readonly appliesTo: readonly [T, ...T[]];
-  /** Optional. Runs once per Action call, under the Resource Lock: does the I/O. */
-  readonly load?: (ctx: LoadContext<S>) => Data | Promise<Data>;
-  /** Runs once per candidate, synchronously: `null` passes, anything else is the Violation's `detail`. */
-  readonly check: (candidate: CandidateFor<S, T>, data: Data) => D | null;
 }
 
 /**
- * Define a Policy over `schema`: a rule a booking must keep, reported as `PolicyViolation` when broken.
- * Throws on an empty `appliesTo`, an undeclared edge, or `{ to }` with no declared edge into it.
- *
- * @returns The Policy, to pass in `createScheduler`'s `policies`.
- *
- * @example
- * ```ts
- * const maxFourPerDay = definePolicy(schema, {
- *   name: "maxFourPerDay",
- *   appliesTo: ["book"],
- *   load: async ({ resourceId, from, reads }) => (await reads.listBookings({ resourceId, overlapping: day(from) })).length,
- *   check: (_candidate, count) => (count >= 4 ? { count } : null),
- * });
- * ```
+ * Check a Policy's `appliesTo` against `schema`, for plain-JS callers who get past the types.
+ * Throws on an empty `appliesTo`, an Action a Policy can't apply to, an undeclared edge, or `{ to }` with no declared edge into it.
  */
-export function definePolicy<
-  S extends AnySchema,
-  const N extends string,
-  const T extends PolicyTarget<S>,
-  D,
-  Data = undefined,
->(
-  schema: S,
-  params: DefinePolicyParams<S, N, T, D, Data>
-): Policy<S, N, T, D, Data> {
-  const { appliesTo, check, load, name } = params;
-
-  // Plain-JS callers can get past the types.
+export function checkPolicyTargets(
+  schema: AnySchema,
+  name: string,
+  appliesTo: readonly PolicyTarget<AnySchema>[]
+): void {
   if (appliesTo.length === 0) {
     throw new Error(`fasti: Policy ${name} must apply to at least one Action`);
   }
 
   for (const target of appliesTo) {
-    // Plain-JS callers can name an Action a Policy can't apply to.
     if (isNamedTarget(target) && !isBookingActionName(target)) {
       throw new Error(
         `fasti: Policy ${name} applies to ${String(target)}, which isn't book, reschedule or cancel`
@@ -301,6 +285,79 @@ export function definePolicy<
   }
 
   checkEdgeTargets(schema, `Policy ${name}`, appliesTo);
+}
 
-  return { appliesTo, check, load: load ?? null, name };
+/**
+ * Define a Policy over `schema`: a rule a booking must keep, reported as `PolicyViolation` when broken.
+ * Without a loader, `check` gets only the candidate. With one, `load` runs once per Action call, under the Resource Lock, and
+ * `check` gets what it returned. `check` is synchronous; `load` returns its data or a Promise of it, never an Effect (use
+ * `definePolicy` from `@fastijs/scheduler/effect` for that).
+ * Throws on an empty `appliesTo`, an undeclared edge, or `{ to }` with no declared edge into it.
+ *
+ * @param check - Runs once per candidate: `null` passes, anything else is the Violation's `detail`.
+ * @returns The Policy, to pass in `createScheduler`'s `policies`.
+ *
+ * @example
+ * ```ts
+ * const maxDuration = definePolicy(schema, { name: "maxDuration", appliesTo: ["book", "reschedule"] },
+ *   ({ start, end }) => (exceedsLimit(start, end) ? { start, end } : null));
+ * ```
+ */
+export function definePolicy<
+  S extends AnySchema,
+  const N extends string,
+  const T extends PolicyTarget<S>,
+  C,
+>(
+  schema: S,
+  params: DefinePolicyParams<S, N, T>,
+  check: (candidate: CandidateFor<S, T>) => C & SyncResult<C>
+): Policy<S, N, T, Exclude<C, null>, undefined>;
+/**
+ * Define a Policy over `schema` whose `check` reads data: `load` fetches it once per Action call, under the Resource Lock.
+ *
+ * @param load - Runs once per Action call: does the I/O through `reads`, and returns the data or a Promise of it.
+ * @param check - Runs once per candidate, with what `load` returned: `null` passes, anything else is the Violation's `detail`.
+ * @returns The Policy, to pass in `createScheduler`'s `policies`.
+ *
+ * @example
+ * ```ts
+ * const maxFourPerDay = definePolicy(schema, { name: "maxFourPerDay", appliesTo: ["book"] },
+ *   async ({ from, reads, resourceId }) => (await reads.listBookings({ overlapping: day(from), resourceId })).length,
+ *   (_candidate, count) => (count >= 4 ? { count } : null));
+ * ```
+ */
+export function definePolicy<
+  S extends AnySchema,
+  const N extends string,
+  const T extends PolicyTarget<S>,
+  L,
+  C,
+>(
+  schema: S,
+  params: DefinePolicyParams<S, N, T>,
+  load: (ctx: LoadContext<S>) => L & PlainResult<L>,
+  check: (
+    candidate: CandidateFor<S, T>,
+    data: NoInfer<Awaited<L>>
+  ) => C & SyncResult<C>
+): Policy<S, N, T, Exclude<C, null>, Awaited<L>>;
+export function definePolicy(
+  schema: AnySchema,
+  {
+    appliesTo,
+    name,
+  }: DefinePolicyParams<AnySchema, string, PolicyTarget<AnySchema>>,
+  ...fns:
+    | readonly [check: AnyPlainPolicyOf<AnySchema>["check"]]
+    | readonly [
+        load: NonNullable<AnyPlainPolicyOf<AnySchema>["load"]>,
+        check: AnyPlainPolicyOf<AnySchema>["check"],
+      ]
+): AnyPlainPolicyOf<AnySchema> {
+  checkPolicyTargets(schema, name, appliesTo);
+
+  return fns.length === 1
+    ? { appliesTo, check: fns[0], load: null, name }
+    : { appliesTo, check: fns[1], load: fns[0], name };
 }

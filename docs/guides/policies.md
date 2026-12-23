@@ -66,34 +66,34 @@ await scheduler.book({ resourceId, start: at("11:05"), end: at("12:05") }); // n
 
 ## Write your own
 
-A Policy has a `name`, the Actions it `appliesTo`, and a `check`. `check` returns `null` to pass; anything else is the violation's `detail`:
+`definePolicy` takes the schema, the Policy's `name` and the Actions it `appliesTo`, then its `check`. `check` returns `null` to pass; anything else is the violation's `detail`:
 
 ```typescript
 import { definePolicy } from "@fastijs/scheduler";
 
-const maxTwoHours = definePolicy(schema, {
-  name: "maxTwoHours",
-  appliesTo: ["book", "reschedule"],
-  check: ({ start, end }) => {
+const maxTwoHours = definePolicy(
+  schema,
+  { name: "maxTwoHours", appliesTo: ["book", "reschedule"] },
+  ({ start, end }) => {
     const minutes = start.until(end).total("minutes");
     return minutes > 120 ? { minutes } : null;
   },
-});
+);
 ```
 
 ### Reading the database
 
-`check` is synchronous. To decide on stored Bookings, read them in `load`, and `check` gets what it returned:
+`check` is synchronous. To decide on stored Bookings, pass a `load` before it, and `check` gets what it returned:
 
 ```typescript
 const lisbonDay = (instant: Temporal.Instant) =>
   instant.toZonedDateTimeISO("Europe/Lisbon").toPlainDate();
 
-const maxFourPerDay = definePolicy(schema, {
-  name: "maxFourPerDay",
-  appliesTo: ["book"],
+const maxFourPerDay = definePolicy(
+  schema,
+  { name: "maxFourPerDay", appliesTo: ["book"] },
   // Once per call, under the Resource Lock on writes: does the I/O.
-  load: ({ from, reads, resourceId, to }) =>
+  ({ from, reads, resourceId, to }) =>
     reads.listBookings({
       overlapping: {
         from: from.toZonedDateTimeISO("Europe/Lisbon").startOfDay().toInstant(),
@@ -102,20 +102,44 @@ const maxFourPerDay = definePolicy(schema, {
       resourceId,
     }),
   // Once per candidate: one on a write, one per Grid slot in findSlots. No I/O.
-  check: (candidate, bookings) => {
+  (candidate, bookings) => {
     const count = bookings.filter(
       (b) => b.status === "booked" && lisbonDay(b.start).equals(lisbonDay(candidate.start))
     ).length;
 
     return count >= 4 ? { count } : null;
   },
-});
+);
 ```
 
 They are split so `findSlots` can judge hundreds of slots with one query per Policy, not one per slot.
 
 - `load` gets `{ resourceId, from, to, now, reads }`. `from` and `to` are the candidate's range; on `cancel` and Transitions, the stored Booking's; in `findSlots`, the whole search, `[from, to + duration)`, with the longest duration when a function chooses it.
 - `reads` holds `getBooking` and `listBookings`. Plugin data isn't there: a Plugin's own Policies read its tables.
+- `load` returns its data or a Promise of it, never an Effect; `check` never returns a Promise or an Effect. Both are type errors.
+
+### Effect-native Policies
+
+`definePolicy` from `@fastijs/scheduler/effect` takes a `load` that returns an Effect, so it can use your services without `runPromise`. Pass it directly, or an Effect that obtains stable services and returns it. `check` stays synchronous:
+
+```typescript
+import { Effect } from "effect";
+import { definePolicy } from "@fastijs/scheduler/effect";
+
+const creditLimit = definePolicy(
+  schema,
+  { name: "creditLimit", appliesTo: ["book"] },
+  Effect.gen(function* () {
+    const credits = yield* Credits;
+    return ({ resourceId }) => credits.remaining(resourceId);
+  }),
+  (_candidate, left) => (left > 0 ? null : { left }),
+);
+```
+
+- The Scheduler class's `layer` runs the outer Effect once per build: its requirements and failures become the Layer's. `load` runs on the call's fiber, with the caller's Clock, span and log annotations. Its `reads` are Effects failing with `AdapterError`.
+- A failing read stays `AdapterError`. Any other failure of `load` fails the Action as `PolicyLoadError`, with the Policy's `name` and your `error`: `{ _tag: "PolicyLoadError", policy: "creditLimit", error: CreditsUnavailable }`. It is typed on each Action the Policy applies to, and `relax` never waives it: failing to load isn't a refusal. `findSlots` fails rather than reporting no slots.
+- Pass it in the class's Policies tuple. `createScheduler` takes plain Policies only.
 
 ### On Transitions
 
@@ -123,12 +147,12 @@ They are split so `findSlots` can judge hundreds of slots with one query per Pol
 
 ```typescript
 // With a `noShow` Status: it can only be recorded once the Booking has started.
-const noShowAfterStart = definePolicy(schema, {
-  name: "noShowAfterStart",
-  appliesTo: [{ to: "noShow" }],
-  check: ({ booking, now }) =>
+const noShowAfterStart = definePolicy(
+  schema,
+  { name: "noShowAfterStart", appliesTo: [{ to: "noShow" }] },
+  ({ booking, now }) =>
     Temporal.Instant.compare(now, booking.start) < 0 ? { start: booking.start } : null,
-});
+);
 ```
 
 ### `appliesTo` and the candidate

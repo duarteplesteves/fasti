@@ -131,7 +131,12 @@ export { definePolicy } from "./framework/policy.js";
 
 export { defineHook } from "./framework/hook.js";
 
-export type { DefineHookParams, Hook, HookEvent } from "./framework/hook.js";
+export type {
+  DefineHookParams,
+  Hook,
+  HookEvent,
+  HookEventOf,
+} from "./framework/hook.js";
 
 export { notice } from "./framework/notice.js";
 
@@ -156,6 +161,7 @@ export type {
 } from "./framework/target.js";
 
 export type {
+  AnyPlainPolicyOf,
   AnyPolicyOf,
   BookCandidate,
   CancelCandidate,
@@ -177,6 +183,7 @@ export type {
   BookingNotFound,
   Conflict,
   ConflictingBooking,
+  PolicyLoadError,
   PolicyViolation,
   SlotConflict,
   StatusMismatch,

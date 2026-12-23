@@ -1,4 +1,4 @@
-import { Cause, Clock, Effect, Fiber, pipe } from "effect";
+import { Clock, Effect, Fiber, pipe } from "effect";
 
 import type { ResourceIdOf } from "../adapter/records.js";
 import type { AnySchema } from "../schema/define-schema.js";
@@ -44,7 +44,7 @@ export interface WriteSite<S extends AnySchema> {
   readonly resourceId: ResourceIdOf<S>;
 }
 
-/** A Hook as `writeUnit` runs it, app or Plugin: `event` is the Action's Done context with `action` and `now`. */
+/** A Hook as `writeUnit` runs it, app or Plugin: `event` is the Action's Done context with `action` and `now`. In the transaction it can't fail; after the commit its failure is logged. */
 export type RunnableHook<S extends AnySchema, Tx> =
   | {
       readonly when: "inTransaction";
@@ -59,20 +59,18 @@ export type RunnableHook<S extends AnySchema, Tx> =
       readonly when: "afterCommit";
       readonly applies: (called: CalledTarget) => boolean;
       // oxlint-disable-next-line anti-slop/no-object-parameters -- as above.
-      readonly run: (event: object) => Effect.Effect<void>;
+      readonly run: (event: object) => Effect.Effect<void, ErasedError>;
     };
 
 /**
- * An app Hook as `writeUnit` runs it: a throw or rejection is a defect.
+ * A plain Hook's throw or rejection is a defect.
  *
  * @returns The Hook in the form `writeUnit` runs.
  */
 export function appHook<S extends AnySchema, Tx>(
   hook: AnyHookOf<S, Tx>
 ): RunnableHook<S, Tx> {
-  function applies(called: CalledTarget): boolean {
-    return hookApplies(hook, called);
-  }
+  const applies = hookApplies(hook);
 
   if (hook.when === "inTransaction") {
     return {
@@ -186,11 +184,9 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
         Effect.forEach((hook) =>
           hook.when === "afterCommit"
             ? hook.run(event).pipe(
-                Effect.catchCauseIf(
-                  // An interrupt isn't the Hook failing: let it stop the rest.
-                  (cause) => !Cause.hasInterrupts(cause),
-                  (cause) =>
-                    Effect.logError("fasti: an after-commit Hook failed", cause)
+                // A failure, defect or self-interrupt: the unit runs detached, so a caller's interrupt never gets here.
+                Effect.catchCause((cause) =>
+                  Effect.logError("fasti: an after-commit Hook failed", cause)
                 )
               )
             : Effect.void

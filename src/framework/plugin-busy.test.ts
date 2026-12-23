@@ -10,6 +10,7 @@ import {
   defineSchema,
 } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
+import type { AnySchema } from "../schema/define-schema.js";
 import { holidays } from "../test-utils/holidays-plugin.js";
 import { promiseHolidays } from "../test-utils/promise-holidays-plugin.js";
 import { unwrap } from "../test-utils/results.js";
@@ -41,12 +42,15 @@ function at(hour: number, minute = 0) {
 const lunch = { end: at(14), name: "Lunch", resourceId: ann, start: at(12) };
 
 /** A Policy on `book` that always breaks. */
-function closedPolicy<S extends Parameters<typeof definePolicy>[0]>(schema: S) {
-  return definePolicy(schema, {
-    appliesTo: ["book"],
-    check: () => ({ reason: "closed" }),
-    name: "closed",
-  });
+function closedPolicy<S extends AnySchema>(schema: S) {
+  return definePolicy(
+    schema,
+    {
+      appliesTo: ["book"],
+      name: "closed",
+    },
+    () => ({ reason: "closed" })
+  );
 }
 
 const styles = [
@@ -294,11 +298,14 @@ describe("Policy names", () => {
       resource,
     });
 
-    const clash = definePolicy(schema, {
-      appliesTo: ["book"],
-      check: () => null,
-      name: "holidayEve",
-    });
+    const clash = definePolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "holidayEve",
+      },
+      () => null
+    );
 
     expect(() =>
       createScheduler({

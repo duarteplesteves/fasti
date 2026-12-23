@@ -51,9 +51,15 @@ export function notice<
     );
   }
 
-  return definePolicy<S, N, T, NoticeDetail>(schema, {
-    appliesTo,
-    check: (candidate) => {
+  return definePolicy(
+    schema,
+    {
+      appliesTo,
+      // SAFETY: `name` is N, or "notice" when N is left at its default.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
+      name: name as N,
+    },
+    (candidate) => {
       const earliest = candidate.now.add({ minutes: minimum });
 
       const start =
@@ -64,9 +70,6 @@ export function notice<
       return Temporal.Instant.compare(start, earliest) < 0
         ? { earliest }
         : null;
-    },
-    // SAFETY: `name` is N, or "notice" when N is left at its default.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
-    name: name as N,
-  });
+    }
+  );
 }

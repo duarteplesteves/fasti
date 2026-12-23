@@ -10,6 +10,7 @@ import type {
   AdapterError,
   BookingNotFound,
   Conflict,
+  PolicyLoadError,
   PolicyViolation,
   SlotConflict,
   StatusMismatch,
@@ -26,6 +27,7 @@ import type {
   Edge,
   PolicyErrorOf,
   TransitionCandidate,
+  LoadErrorFor,
   ViolationFor,
   WithWaived,
 } from "./policy.js";
@@ -46,6 +48,12 @@ export type TransitionParams<S extends AnySchema> = {
 
 /** The Violations the Policies in union `P` report on the declared edges `Fr → To`. */
 type EdgeViolation<S extends AnySchema, P, Fr, To> = ViolationFor<
+  P,
+  Extract<Edge<S>, { readonly from: Fr; readonly to: To }>
+>;
+
+/** The `PolicyLoadError`s the Effect-native Policies in union `P` fail with on the declared edges `Fr → To`. */
+type EdgeLoadError<S extends AnySchema, P, Fr, To> = LoadErrorFor<
   P,
   Extract<Edge<S>, { readonly from: Fr; readonly to: To }>
 >;
@@ -86,6 +94,7 @@ export interface TransitionAction<F extends Form, S extends AnySchema, Tx, P> {
     F,
     WithAlso<WithWaived<Booking<S>, EdgeViolation<S, P, Fr, To>, X>, A>,
     | TransitionError<S>
+    | EdgeLoadError<S, P, Fr, To>
     | PolicyErrorOf<EdgeViolation<S, P, Fr, To>, X>
     | Vetoed<AE>,
     R
@@ -99,7 +108,9 @@ export interface TransitionAction<F extends Form, S extends AnySchema, Tx, P> {
   ): Run<
     F,
     WithWaived<Booking<S>, EdgeViolation<S, P, Fr, To>, X>,
-    TransitionError<S> | PolicyErrorOf<EdgeViolation<S, P, Fr, To>, X>,
+    | TransitionError<S>
+    | EdgeLoadError<S, P, Fr, To>
+    | PolicyErrorOf<EdgeViolation<S, P, Fr, To>, X>,
     never
   >;
 }
@@ -125,7 +136,10 @@ export function transition<S extends AnySchema, Tx, R = never>(
     AlsoParam<AlsoContext<ChangeAlso<S, Tx>>, Tx, R>
 ): WriteEffect<
   Booking<S>,
-  TransitionError<S> | SlotConflict<Conflict> | PolicyViolation,
+  | TransitionError<S>
+  | SlotConflict<Conflict>
+  | PolicyViolation
+  | PolicyLoadError,
   R
 > {
   const { id } = params;
@@ -178,6 +192,7 @@ export function transition<S extends AnySchema, Tx, R = never>(
         | SlotConflict<Conflict>
         | PolicyViolation
         | AdapterError
+        | PolicyLoadError
         | Retry
       > {
         if (stored.status !== from) {

@@ -86,20 +86,28 @@ function recorders() {
   const after: Seen[] = [];
 
   const hooks = [
-    defineHook(schema, adapter, {
-      appliesTo: "*",
-      run: (event) => {
+    defineHook(
+      schema,
+      adapter,
+      {
+        appliesTo: "*",
+        when: "inTransaction",
+      },
+      (event) => {
         inTx.push(event);
+      }
+    ),
+    defineHook(
+      schema,
+      adapter,
+      {
+        appliesTo: "*",
+        when: "afterCommit",
       },
-      when: "inTransaction",
-    }),
-    defineHook(schema, adapter, {
-      appliesTo: "*",
-      run: (event) => {
+      (event) => {
         after.push(event);
-      },
-      when: "afterCommit",
-    }),
+      }
+    ),
   ];
 
   return { after, hooks, inTx };
@@ -251,13 +259,17 @@ async function ranAcrossWrites(
 
   const { booking, scheduler } = await seeded(
     named.map(([name, appliesTo]) =>
-      defineHook(schema, adapter, {
-        appliesTo,
-        run: ({ action }) => {
-          ran.push(`${name}@${action}`);
+      defineHook(
+        schema,
+        adapter,
+        {
+          appliesTo,
+          when: "afterCommit",
         },
-        when: "afterCommit",
-      })
+        ({ action }) => {
+          ran.push(`${name}@${action}`);
+        }
+      )
     )
   );
 
@@ -302,20 +314,28 @@ describe("Hook targets", () => {
   });
 
   it("narrow the event's `action` by `appliesTo`", () => {
-    defineHook(schema, adapter, {
-      appliesTo: ["book", { to: "done" }],
-      run: (event) => {
+    defineHook(
+      schema,
+      adapter,
+      {
+        appliesTo: ["book", { to: "done" }],
+        when: "afterCommit",
+      },
+      (event) => {
         expectTypeOf(event.action).toEqualTypeOf<"book" | "transition">();
+      }
+    );
+    defineHook(
+      schema,
+      adapter,
+      {
+        appliesTo: ["blocks.delete"],
+        when: "inTransaction",
       },
-      when: "afterCommit",
-    });
-    defineHook(schema, adapter, {
-      appliesTo: ["blocks.delete"],
-      run: (event) => {
+      (event) => {
         expectTypeOf(event.action).toEqualTypeOf<"blocks.delete">();
-      },
-      when: "inTransaction",
-    });
+      }
+    );
   });
 });
 
@@ -331,56 +351,76 @@ describe("defineHook's target checks", () => {
     [
       "an empty appliesTo",
       () =>
-        defineHook(schema, adapter, {
-          // @ts-expect-error at least one target
-          appliesTo: [],
-          run: () => {},
-          when: "afterCommit",
-        }),
+        defineHook(
+          schema,
+          adapter,
+          {
+            // @ts-expect-error at least one target
+            appliesTo: [],
+            when: "afterCommit",
+          },
+          () => {}
+        ),
       /applies to nothing/u,
     ],
     [
       "an unknown name",
       () =>
-        defineHook(schema, adapter, {
-          // @ts-expect-error not a write Action
-          appliesTo: ["findSlots"],
-          run: () => {},
-          when: "afterCommit",
-        }),
+        defineHook(
+          schema,
+          adapter,
+          {
+            // @ts-expect-error not a write Action
+            appliesTo: ["findSlots"],
+            when: "afterCommit",
+          },
+          () => {}
+        ),
       /findSlots, which isn't a write Action/u,
     ],
     [
       "blocks.* on a schema without block",
       () =>
-        defineHook(withoutBlocks, memoryAdapter(), {
-          // @ts-expect-error no Blocks on this schema
-          appliesTo: ["blocks.create"],
-          run: () => {},
-          when: "afterCommit",
-        }),
+        defineHook(
+          withoutBlocks,
+          memoryAdapter(),
+          {
+            // @ts-expect-error no Blocks on this schema
+            appliesTo: ["blocks.create"],
+            when: "afterCommit",
+          },
+          () => {}
+        ),
       /blocks\.create, but the schema has no block/u,
     ],
     [
       "an undeclared edge",
       () =>
-        defineHook(schema, adapter, {
-          // @ts-expect-error done → booked isn't declared
-          appliesTo: [{ from: "done", to: "booked" }],
-          run: () => {},
-          when: "afterCommit",
-        }),
+        defineHook(
+          schema,
+          adapter,
+          {
+            // @ts-expect-error done → booked isn't declared
+            appliesTo: [{ from: "done", to: "booked" }],
+            when: "afterCommit",
+          },
+          () => {}
+        ),
       /done → booked, which isn't a declared Transition/u,
     ],
     [
       "an edge into cancelled",
       () =>
-        defineHook(schema, adapter, {
-          // @ts-expect-error cancelled belongs to cancel
-          appliesTo: [{ to: "cancelled" }],
-          run: () => {},
-          when: "afterCommit",
-        }),
+        defineHook(
+          schema,
+          adapter,
+          {
+            // @ts-expect-error cancelled belongs to cancel
+            appliesTo: [{ to: "cancelled" }],
+            when: "afterCommit",
+          },
+          () => {}
+        ),
       /\* → cancelled, which isn't a declared Transition/u,
     ],
   ])("throws on %s", (_, define, message) => {
@@ -389,20 +429,26 @@ describe("defineHook's target checks", () => {
 
   it("a Policy can't name availability.set or blocks.*", () => {
     expect(() =>
-      definePolicy(schema, {
-        // @ts-expect-error Policies are Booking-only
-        appliesTo: ["availability.set"],
-        check: () => null,
-        name: "rules",
-      })
+      definePolicy(
+        schema,
+        {
+          // @ts-expect-error Policies are Booking-only
+          appliesTo: ["availability.set"],
+          name: "rules",
+        },
+        () => null
+      )
     ).toThrow(/availability\.set/u);
     expect(() =>
-      definePolicy(schema, {
-        // @ts-expect-error Policies are Booking-only
-        appliesTo: ["blocks.create"],
-        check: () => null,
-        name: "blocks",
-      })
+      definePolicy(
+        schema,
+        {
+          // @ts-expect-error Policies are Booking-only
+          appliesTo: ["blocks.create"],
+          name: "blocks",
+        },
+        () => null
+      )
     ).toThrow(/blocks\.create/u);
   });
 });
@@ -416,11 +462,14 @@ describe("no Hook runs", () => {
     "BookingNotFound",
   ]);
 
-  const refuse = definePolicy(schema, {
-    appliesTo: ["book"],
-    check: () => ({ reason: "closed" }),
-    name: "closed",
-  });
+  const refuse = definePolicy(
+    schema,
+    {
+      appliesTo: ["book"],
+      name: "closed",
+    },
+    () => ({ reason: "closed" })
+  );
 
   /** A scheduler whose one Policy refuses every `book`. */
   function refusingOver(raw: ReturnType<typeof memoryAdapter>, hooks: Hooks) {

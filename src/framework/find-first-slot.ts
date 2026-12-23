@@ -7,6 +7,7 @@ import { checked } from "../core/result.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { floorMs } from "./booking.js";
+import type { PolicyLoadError } from "./errors.js";
 import { findSlots } from "./find-slots.js";
 import type { FindSlotsError, FindSlotsParams, Slot } from "./find-slots.js";
 import type { Form, Run } from "./forms.js";
@@ -39,19 +40,21 @@ type FirstSlot<S extends AnySchema, W, X> = Slot<
   Extract<W, { readonly policy: RelaxedNames<X> }>
 > | null;
 
-/** `findFirstSlot` in form `F`: `relax` and `waived` narrow by `excludeBookingId`, as `findSlots`' do. */
+/** `findFirstSlot` in form `F`: `relax`, `waived` and the load failures (`LB`, `LRs`) narrow by `excludeBookingId`, as `findSlots`' do. */
 export interface FindFirstSlotAction<
   F extends Form,
   S extends AnySchema,
   B extends Violation<string, unknown>,
   Rs extends Violation<string, unknown>,
+  LB = never,
+  LRs = never,
 > {
   <const X extends readonly B["policy"][] | undefined = undefined>(
     params: FirstSearchParams<S, X> & { readonly excludeBookingId?: undefined }
-  ): Run<F, FirstSlot<S, B, X>, FindSlotsError, never>;
+  ): Run<F, FirstSlot<S, B, X>, FindSlotsError | LB, never>;
   <const X extends readonly Rs["policy"][] | undefined = undefined>(
     params: FirstSearchParams<S, X> & { readonly excludeBookingId: BookingId }
-  ): Run<F, FirstSlot<S, Rs, X>, FindSlotsError, never>;
+  ): Run<F, FirstSlot<S, Rs, X>, FindSlotsError | LRs, never>;
 }
 
 /**
@@ -63,7 +66,10 @@ export interface FindFirstSlotAction<
 export function findFirstSlot<S extends AnySchema, Tx>(
   ctx: ActionContext<S, Tx>,
   params: FindFirstSlotParams<S> & UnparsedRelax
-): Effect.Effect<Slot<S, Violation<string, unknown>> | null, FindSlotsError> {
+): Effect.Effect<
+  Slot<S, Violation<string, unknown>> | null,
+  FindSlotsError | PolicyLoadError
+> {
   const { resourceIds, ...search } = params;
 
   if (resourceIds.length === 0) {

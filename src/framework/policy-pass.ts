@@ -5,9 +5,13 @@ import { checked } from "../core/result.js";
 import type { InvalidParams, Result } from "../core/result.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { EffectReads } from "./effect-adapter.js";
-import type { AdapterError, PolicyViolation } from "./errors.js";
 import type {
-  AnyPolicyOf,
+  AdapterError,
+  PolicyLoadError,
+  PolicyViolation,
+} from "./errors.js";
+import type {
+  AnyPlainPolicyOf,
   Candidate,
   LoadContext,
   PolicyReads,
@@ -27,6 +31,9 @@ export interface LoadArgs<S extends AnySchema> {
   readonly now: Temporal.Instant;
 }
 
+/** How a `load` fails: a read's `AdapterError`, or an Effect-native `load`'s own failure, named. */
+export type LoadError = AdapterError | PolicyLoadError;
+
 /** A Policy as the pass runs it, the app's and the Plugins' alike: `load` is an Effect over the unit's reads. */
 export interface RunnablePolicy<S extends AnySchema> {
   readonly name: string;
@@ -35,7 +42,7 @@ export interface RunnablePolicy<S extends AnySchema> {
     | ((
         reads: EffectReads<S>,
         ctx: LoadArgs<S>
-      ) => Effect.Effect<unknown, AdapterError>)
+      ) => Effect.Effect<unknown, LoadError>)
     | null;
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `D`, opaque to the registry.
   readonly check: (candidate: never, data: never) => unknown;
@@ -81,17 +88,18 @@ function promiseReads<S extends AnySchema>(
 }
 
 /**
- * An app Policy, with its Promise `load` run on fasti's reads: a rejection with `AdapterError` is that failure; any other is a defect.
+ * Run a plain Policy on fasti's reads. An AdapterError rejection stays a failure; any other rejection is a defect.
  *
  * @returns The Policy in the form the Policy pass runs.
  */
 export function appPolicy<S extends AnySchema>(
-  policy: AnyPolicyOf<S>
+  policy: AnyPlainPolicyOf<S>
 ): RunnablePolicy<S> {
-  const { load } = policy;
+  const { appliesTo, check, load, name } = policy;
 
   return {
-    ...policy,
+    appliesTo,
+    check,
     load:
       load &&
       ((reads, ctx) =>
@@ -104,6 +112,7 @@ export function appPolicy<S extends AnySchema>(
               })
           )
         )),
+    name,
   };
 }
 
@@ -114,15 +123,15 @@ interface Loaded<S extends AnySchema> {
 }
 
 /**
- * Run each Policy's `load` once, in order. A failing read is `AdapterError`; any other throw is a defect.
+ * Run each Policy's `load` once, in order. A failing read is `AdapterError`, an Effect-native `load`'s own failure `PolicyLoadError`; any other throw is a defect.
  *
- * @returns An Effect of each Policy with its loaded data, in order; it fails with `AdapterError`.
+ * @returns An Effect of each Policy with its loaded data, in order; it fails with `AdapterError` or `PolicyLoadError`.
  */
 export function loadPolicies<S extends AnySchema>(
   reads: EffectReads<S>,
   policies: readonly RunnablePolicy<S>[],
   ctx: LoadArgs<S>
-): Effect.Effect<readonly Loaded<S>[], AdapterError> {
+): Effect.Effect<readonly Loaded<S>[], LoadError> {
   // Effect.forEach runs them in order, one at a time.
   return Effect.forEach(policies, (policy) =>
     policy.load === null
@@ -219,7 +228,7 @@ export function judge<S extends AnySchema>(
 /**
  * Load and check every Policy in `policies` for `candidate`, under the lock, after the Invariants (ADR 014). Every one runs, relaxed ones too: fails `PolicyViolation` with the unrelaxed broken ones, else succeeds with the relaxed broken ones (`waived`).
  *
- * @returns An Effect of the relaxed Violations; it fails with `PolicyViolation` or `AdapterError`.
+ * @returns An Effect of the relaxed Violations; it fails with `PolicyViolation`, `AdapterError` or `PolicyLoadError`.
  */
 export function enforcePolicies<
   S extends AnySchema,
@@ -231,7 +240,7 @@ export function enforcePolicies<
   relax: readonly string[]
 ): Effect.Effect<
   ViolationOf<P>[],
-  PolicyViolation<ViolationOf<P>> | AdapterError
+  PolicyViolation<ViolationOf<P>> | LoadError
 > {
   const { now } = candidate;
 

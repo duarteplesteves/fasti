@@ -39,20 +39,28 @@ describe.each(styles)("Hooks on a %s Plugin", (_style, makeSchema) => {
     const scheduler = createScheduler({
       adapter,
       hooks: [
-        defineHook(schema, adapter, {
-          appliesTo: "*",
-          run: ({ action }) => {
+        defineHook(
+          schema,
+          adapter,
+          {
+            appliesTo: "*",
+            when: "inTransaction",
+          },
+          ({ action }) => {
             seen.push(`inTransaction ${action}`);
+          }
+        ),
+        defineHook(
+          schema,
+          adapter,
+          {
+            appliesTo: "*",
+            when: "afterCommit",
           },
-          when: "inTransaction",
-        }),
-        defineHook(schema, adapter, {
-          appliesTo: "*",
-          run: ({ action }) => {
+          ({ action }) => {
             seen.push(`afterCommit ${action}`);
-          },
-          when: "afterCommit",
-        }),
+          }
+        ),
       ],
       schema,
     });
@@ -70,20 +78,28 @@ describe.each(styles)("Hooks on a %s Plugin", (_style, makeSchema) => {
     const scheduler = createScheduler({
       adapter,
       hooks: [
-        defineHook(schema, adapter, {
-          appliesTo: ["notes.add"],
-          run: (event) => {
-            events.push(event);
+        defineHook(
+          schema,
+          adapter,
+          {
+            appliesTo: ["notes.add"],
+            when: "inTransaction",
           },
-          when: "inTransaction",
-        }),
-        defineHook(schema, adapter, {
-          appliesTo: ["notes.add"],
-          run: (event) => {
+          (event) => {
             events.push(event);
+          }
+        ),
+        defineHook(
+          schema,
+          adapter,
+          {
+            appliesTo: ["notes.add"],
+            when: "afterCommit",
           },
-          when: "afterCommit",
-        }),
+          (event) => {
+            events.push(event);
+          }
+        ),
       ],
       schema,
     });
@@ -176,20 +192,28 @@ describe.each(styles)("Hooks on a %s Plugin", (_style, makeSchema) => {
     const scheduler = createScheduler({
       adapter,
       hooks: [
-        defineHook(schema, adapter, {
-          appliesTo: ["notes.add"],
-          run: () => {
+        defineHook(
+          schema,
+          adapter,
+          {
+            appliesTo: ["notes.add"],
+            when: "inTransaction",
+          },
+          () => {
             log.push("app inTransaction notes.add");
+          }
+        ),
+        defineHook(
+          schema,
+          adapter,
+          {
+            appliesTo: ["notes.add"],
+            when: "afterCommit",
           },
-          when: "inTransaction",
-        }),
-        defineHook(schema, adapter, {
-          appliesTo: ["notes.add"],
-          run: () => {
+          () => {
             log.push("app afterCommit notes.add");
-          },
-          when: "afterCommit",
-        }),
+          }
+        ),
       ],
       schema,
     });
@@ -233,13 +257,17 @@ describe.each(styles)("Hooks on a %s Plugin", (_style, makeSchema) => {
     const scheduler = createScheduler({
       adapter,
       hooks: [
-        defineHook(schema, adapter, {
-          appliesTo: ["notes.add"],
-          run: () => {
-            throw reason;
+        defineHook(
+          schema,
+          adapter,
+          {
+            appliesTo: ["notes.add"],
+            when: "inTransaction",
           },
-          when: "inTransaction",
-        }),
+          () => {
+            throw reason;
+          }
+        ),
       ],
       schema,
     });
