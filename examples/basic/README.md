@@ -32,8 +32,8 @@ If you ran `migrate` before `credit_history` was added, start again on an empty 
 | --- | --- | --- | --- |
 | Success | succeeds | all saved | sent once |
 | The pack is empty: a veto, after all three writes | fails with `Vetoed` | none saved | none |
-| The pack doesn't exist: a defect | dies; `catchTag` doesn't see it | none saved | none |
-| Postgres aborts the first attempt (`40001`) | succeeds | saved once, by the second attempt | sent once, after the second attempt commits |
+| A bug inserts the history row twice: a defect, after all three writes | dies; `catchTag` doesn't see it | none saved | none |
+| Postgres aborts the first attempt (`40001`, raised on purpose) | succeeds | saved once, by the second attempt | sent once, after the second attempt commits |
 | The email fails | succeeds | all saved | logged, never retried |
 
-On a retry the whole unit reruns: the checks, Policies' `load`, fasti's write, `also` and in-transaction Hooks. What went through `tx` was rolled back; anything else, such as the script's `attempts` counter, was not. If an email must never be lost, write [an outbox row](../../docs/guides/hooks.md#when-it-must-never-be-lost) on `tx` instead.
+On a retry, up to 3 attempts, the whole unit reruns: the checks, Policies' `load`, fasti's write, `also` and in-transaction Hooks. What went through `tx` was rolled back; anything else, such as the script's `attempts` counter, was not. If an email must never be lost, write [an outbox row](../../docs/guides/hooks.md#when-it-must-never-be-lost) on `tx` instead.

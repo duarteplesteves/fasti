@@ -25,7 +25,7 @@ export const pack = pgTable("pack", {
 });
 
 /** Another of your own: which Booking took a credit from which pack, and what was left. */
-export const history = pgTable("credit_history", {
+export const creditHistory = pgTable("credit_history", {
   bookingId: uuid().primaryKey(),
   packId: uuid().notNull(),
   remaining: integer().notNull(),
@@ -35,7 +35,7 @@ export const history = pgTable("credit_history", {
 export const tables = {
   ...recordTables(schema),
   booking: bookingTable(schema),
-  history,
+  creditHistory,
   pack,
 };
 

@@ -7,7 +7,7 @@ import type { TxOf } from "@fastijs/scheduler/effect";
 import { eq, sql } from "drizzle-orm";
 import { Cause, Context, Data, Effect, Exit, Layer } from "effect";
 
-import { db, history, pack, pool, schema, weekdays } from "./schema.ts";
+import { creditHistory, db, pack, pool, schema, weekdays } from "./schema.ts";
 
 const adapter = drizzleAdapter(db);
 
@@ -19,7 +19,7 @@ class OutOfCredits extends Data.TaggedError("OutOfCredits")<{
   readonly packId: string;
 }> {}
 
-/** Your own writes. Each takes `tx`, so none can open a transaction or commit on its own. */
+/** Your own writes. Each goes through the `tx` it is given, so it commits or rolls back with the Booking. */
 class Credits extends Context.Service<
   Credits,
   {
@@ -27,7 +27,7 @@ class Credits extends Context.Service<
     readonly reserve: (tx: Tx, packId: string) => Effect.Effect<number>;
     readonly record: (
       tx: Tx,
-      entry: typeof history.$inferInsert
+      entry: typeof creditHistory.$inferInsert
     ) => Effect.Effect<void>;
   }
 >()("example/Credits") {}
@@ -36,7 +36,7 @@ const credits = Credits.of({
   record: (tx, entry) =>
     // A query that rejects is a defect here, and reaches fasti with its Postgres code, which decides on a retry.
     Effect.promise(async () => {
-      await tx.insert(history).values(entry);
+      await tx.insert(creditHistory).values(entry);
     }),
   reserve: (tx, packId) =>
     Effect.gen(function* reserve() {
@@ -56,13 +56,16 @@ const credits = Credits.of({
     }),
 });
 
+/** An email that could not be sent. */
+class MailerUnavailable extends Data.TaggedError("MailerUnavailable") {}
+
 /** The outside world, which can't roll back: only the after-commit Hook uses it. */
 class Mailer extends Context.Service<
   Mailer,
   {
     readonly send: (
       booking: Booking<typeof schema>
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, MailerUnavailable>;
   }
 >()("example/Mailer") {}
 
@@ -83,6 +86,12 @@ class AppScheduler extends Scheduler<AppScheduler, typeof schema, Tx>()(
 
 const live = AppScheduler.layer({ adapter, hooks: [confirm], schema });
 
+/** Monday 3 June 2030 in Lisbon. */
+const day = {
+  from: Temporal.Instant.from("2030-06-03T00:00:00+01:00"),
+  to: Temporal.Instant.from("2030-06-04T00:00:00+01:00"),
+};
+
 // A fresh Resource, so the script can run again.
 const resourceId = crypto.randomUUID();
 
@@ -93,9 +102,7 @@ const bookWithCredit = Effect.fn("bookWithCredit")(function* bookWithCredit(
 ) {
   const scheduler = yield* AppScheduler;
 
-  const start = Temporal.Instant.from("2030-06-03T00:00:00+01:00").add({
-    hours: hour,
-  });
+  const start = day.from.add({ hours: hour });
 
   return yield* scheduler.book({
     // fasti has written the Booking on `tx`, and commits only if this succeeds. Requiring Credits here
@@ -134,14 +141,11 @@ async function saved(packId: string) {
 
   const entries = await db
     .select()
-    .from(history)
-    .where(eq(history.packId, packId));
+    .from(creditHistory)
+    .where(eq(creditHistory.packId, packId));
 
   const bookings = await adapter(schema).listBookings({
-    overlapping: {
-      from: Temporal.Instant.from("2030-06-03T00:00:00+01:00"),
-      to: Temporal.Instant.from("2030-06-04T00:00:00+01:00"),
-    },
+    overlapping: day,
     resourceId,
   });
 
@@ -231,19 +235,28 @@ try {
   assert.equal(reason._tag, "OutOfCredits");
   assert.deepEqual(await saved(packId), before);
 
-  // 3. A defect: the pack doesn't exist. It rolls back too, but isn't in the error channel.
-  const missing = crypto.randomUUID();
+  // 3. A defect: a buggy `record` inserts the same row twice, which the primary key refuses. All rolls back too,
+  // but it isn't in the error channel.
+  const other = await newPack(5);
 
-  const crashed = await run(bookWithCredit(10, missing));
+  const crashed = await run(bookWithCredit(10, other), {
+    credits: {
+      ...credits,
+      record: (tx, entry) =>
+        credits
+          .record(tx, entry)
+          .pipe(Effect.andThen(credits.record(tx, entry))),
+    },
+    mailer,
+  });
 
   assert.ok(Exit.isFailure(crashed));
   assert.ok(Cause.hasDies(crashed.cause));
   assert.ok(!Cause.hasFails(crashed.cause));
-  assert.match(String(Cause.squash(crashed.cause)), /unknown pack/u);
-  assert.deepEqual(await saved(missing), {
+  assert.deepEqual(await saved(other), {
     bookings: [first.id],
     history: [],
-    remaining: undefined,
+    remaining: 5,
   });
   assert.deepEqual(sent, [first.id]); // no email for either
 
@@ -292,7 +305,7 @@ try {
   assert.deepEqual(sent, [first.id, second.id]);
 
   // 5. The email fails: everything is already committed, so `book` still succeeds. fasti logs the error
-  // (it's in this script's output) and never sends again. If it must not be lost, write an outbox row on `tx`.
+  // (MailerUnavailable, in this script's output) and never sends again. If it must not be lost, write an outbox row on `tx`.
   let tries = 0;
 
   const third = valueOf(
@@ -302,7 +315,7 @@ try {
         send: () => {
           tries += 1;
 
-          return Effect.fail(new Error("mail server down (expected)"));
+          return Effect.fail(new MailerUnavailable());
         },
       },
     })
