@@ -400,7 +400,7 @@ await scheduler.book(theEveBefore); // PolicyViolation: [{ policy: "holidayEve",
 | ------------------ | ----------------------------------- | ---------------------------------------------------------------------------------------- |
 | Postgres, Drizzle  | `@fastijs/scheduler/drizzle/pg`     | `drizzle-orm` 1.0 RC.5+. Includes the overlap backstop.                                  |
 | SQLite, Drizzle    | `@fastijs/scheduler/drizzle/sqlite` | libsql file databases, one writer process. No backstop.                                  |
-| Postgres, Prisma 8 | `@fastijs/scheduler/prisma`         | Experimental while Prisma 8 is an RC.                                                    |
+| Postgres, Prisma 8 | `@fastijs/scheduler/prisma`         | Prisma 8.0.1+ (`@prisma/orm-postgres`). Includes the overlap backstop.                   |
 | In memory          | `@fastijs/scheduler/memory`         | For tests and prototypes.                                                                |
 | Anything else      | `@fastijs/scheduler/adapter`        | [Write your own](./docs/guides/custom-adapter.md) and prove it with the published tests. |
 

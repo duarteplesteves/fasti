@@ -74,11 +74,14 @@ export function prismaTables(schema: AnySchema): readonly FastiTable[] {
   const names = schema.names.columns.booking;
   const { booking } = schema.names.tables;
 
+  // Prisma refuses the check name `<table>_<column>_check` for a column the table has. Elsewhere the name stays, so those contracts don't change.
+  const reserved = Object.values(names).includes("status");
+
   const result: FastiTable[] = [
     {
       check: {
         expression: statusCheck(schema, names.status),
-        name: `${booking}_status_check`,
+        name: reserved ? `${booking}_fasti_status` : `${booking}_status_check`,
       },
       columns: [
         {

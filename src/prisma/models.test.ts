@@ -9,7 +9,9 @@ import {
   textIdSchema,
   uuidIdSchema,
 } from "../test-utils/conformance-schemas.js";
+import { requiredCapabilities } from "../test-utils/prisma.js";
 import { prismaModels } from "./models.js";
+import { prismaTables } from "./tables.js";
 
 interface StorageColumn {
   readonly codecId: string;
@@ -22,7 +24,7 @@ interface StorageColumn {
 function tablesOf(
   schema: AnySchema
 ): Record<string, Record<string, StorageColumn>> {
-  const contract = defineContract({}, (helpers) => ({
+  const contract = defineContract({ requiredCapabilities }, (helpers) => ({
     models: prismaModels(schema, helpers),
   }));
 
@@ -119,17 +121,17 @@ describe(prismaModels, () => {
   });
 });
 
-/** A schema whose `held` Status blocks or not. Status column `state`: Prisma reserves `booking_status_check`. */
-function held(blocking: boolean) {
+/** A schema whose `held` Status blocks or not, with the Status in physical column `status`. */
+function held(blocking: boolean, status = "status") {
   return defineSchema({
     booking: { statuses: { held: { blocking } } },
-    names: { columns: { booking: { status: "state" } } },
+    names: { columns: { booking: { status } } },
   });
 }
 
 /** The Booking table and the contract's storage hash. */
 function storageOf(schema: AnySchema) {
-  const { storage } = defineContract({}, (helpers) => ({
+  const { storage } = defineContract({ requiredCapabilities }, (helpers) => ({
     models: prismaModels(schema, helpers),
   }));
 
@@ -146,18 +148,27 @@ describe("prismaModels Status CHECK", () => {
     expect(blocking.booking).toMatchObject({
       checks: [
         {
-          expression: `"state" in ('booked', 'held') or "state" in ('cancelled')`,
+          expression: `"status" in ('booked', 'held') or "status" in ('cancelled')`,
         },
       ],
     });
     expect(storageOf(held(false)).booking).toMatchObject({
       checks: [
         {
-          expression: `"state" in ('booked') or "state" in ('cancelled', 'held')`,
+          expression: `"status" in ('booked') or "status" in ('cancelled', 'held')`,
         },
       ],
     });
     expect(storageOf(held(false)).hash).not.toBe(blocking.hash);
+  });
+
+  it("avoids the name Prisma reserves for a column `status`, and keeps the usual one otherwise", () => {
+    expect(prismaTables(held(true))[0]?.check?.name).toBe(
+      "booking_fasti_status"
+    );
+    expect(prismaTables(held(true, "state"))[0]?.check?.name).toBe(
+      "booking_status_check"
+    );
   });
 });
 
@@ -220,7 +231,7 @@ describe("prismaModels Plugin tables", () => {
 
 /** The foreign keys and indexes of each table, with a `dev_resource` model of `kind` ids as the Resource. */
 function foreignKeysOf(schema: AnySchema, kind: "Int" | "Uuid") {
-  const contract = defineContract({}, (helpers) => {
+  const contract = defineContract({ requiredCapabilities }, (helpers) => {
     const resource = helpers
       .model("Resource", {
         fields: {
@@ -294,7 +305,7 @@ describe("prismaModels references", () => {
   });
 
   it("adds no foreign key without references", () => {
-    const contract = defineContract({}, (helpers) => ({
+    const contract = defineContract({ requiredCapabilities }, (helpers) => ({
       models: prismaModels(integerIdSchema, helpers),
     }));
 
@@ -307,7 +318,7 @@ describe("prismaModels references", () => {
 
   it("type-checks only a target whose column type is the Resource id's (the @ts-expect-error lines are the assertions)", () => {
     expect(() =>
-      defineContract({}, (helpers) => {
+      defineContract({ requiredCapabilities }, (helpers) => {
         const staff = helpers.model("Staff", {
           fields: {
             id: helpers.field.column(helpers.type.Int()).id(),

@@ -234,10 +234,9 @@ export type PrismaModels<S extends AnySchema> = Record<
  * The fasti tables of `schema` as Prisma 8 contract models, keyed and named by your physical
  * table names, with your physical column names, each Plugin table's too.
  * Spread it into your `defineContract` models:
- * `defineContract({}, (helpers) => ({ models: { ...mine, ...prismaModels(schema, helpers) } }))`.
+ * `defineContract({ requiredCapabilities: [...postgres18, ...postgresDriver] }, (helpers) => ({ models: { ...mine, ...prismaModels(schema, helpers) } }))`.
  * Pass `{ references: { model: staff, field: "id" } }` for a foreign key to your Resource model.
  *
- * @experimental While Prisma 8 is a release candidate.
  * @returns The models, keyed by physical table name.
  */
 export function prismaModels<

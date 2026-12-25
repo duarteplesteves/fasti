@@ -66,9 +66,8 @@ export const renamedParitySchema = defineSchema({
   resource: { idType: column.integer() },
 });
 
-/** Text ids, logical names (but the Status column, which Prisma reserves), one optional Block field. */
+/** Text ids, logical names, one optional Block field. */
 export const defaultParitySchema = defineSchema({
-  names: { columns: { booking: { status: "state" } } },
   plugins: [
     availability(),
     blocks({ fields: { note: { required: false, type: column.text() } } }),
@@ -78,7 +77,6 @@ export const defaultParitySchema = defineSchema({
 /** The nullable kinds the 0.6 twins leave out, on a Plugin table and as a Booking Developer Field: PSL parity only. */
 export const optionalKindsParitySchema = defineSchema({
   booking: { fields: { note: { required: false, type: column.text() } } },
-  names: { columns: { booking: { status: "state" } } },
   plugins: [
     definePlugin({
       actions: {},
