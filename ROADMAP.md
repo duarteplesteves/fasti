@@ -112,7 +112,7 @@ Milestones marked _open_ carry questions that get decided when that milestone st
 - `@fastijs/scheduler/drizzle/sqlite`, on Drizzle's async SQLite drivers (libsql). Drivers whose transactions are synchronous (better-sqlite3, `node:sqlite`, `bun:sqlite`) can't hold the Resource Lock across an `await`; they are deferred past `1.0`.
 - `@fastijs/scheduler/prisma` on Prisma 8, Postgres only. Prisma 8's SQLite target is experimental and can't start a transaction as `BEGIN IMMEDIATE`; SQLite users take the Drizzle SQLite Adapter.
 
-Prisma 8 is an RC (GA expected Dec 2026–Jan 2027). If it isn't GA by `1.0`, the Prisma Adapter ships marked experimental, and the label goes in a `1.x` once GA lands.
+Prisma 8 went GA in December 2026 (`8.0.1`), so the Prisma Adapter is no longer marked experimental.
 
 **Test of done:** the Conformance Suite passes on each new Adapter in CI.
 

@@ -3,25 +3,25 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { defineSchema } from "../schema/define-schema.js";
 import { postgresUrl } from "../test-utils/postgres.js";
-import { prismaTestDatabase } from "../test-utils/prisma.js";
+import {
+  prismaTestDatabase,
+  requiredCapabilities,
+} from "../test-utils/prisma.js";
 import { backstopStep } from "./backstop-step.js";
 import type { BackstopStep } from "./backstop-step.js";
 import { prismaModels } from "./models.js";
 
 const url = postgresUrl();
 
-/** A schema whose `held` Status blocks or not, on Booking table `table`. Status column `state`: Prisma reserves `booking_status_check`. */
+/** A schema whose `held` Status blocks or not, on Booking table `table`. */
 function heldSchema(blocking: boolean, table = "booking") {
   return defineSchema({
     booking: { statuses: { held: { blocking } } },
-    names: {
-      columns: { booking: { status: "state" } },
-      tables: { booking: table },
-    },
+    names: { tables: { booking: table } },
   });
 }
 
-const contract = defineContract({}, (helpers) => ({
+const contract = defineContract({ requiredCapabilities }, (helpers) => ({
   models: prismaModels(heldSchema(true), helpers),
 }));
 
@@ -105,7 +105,7 @@ describe.skipIf(url === undefined)("backstopStep on Postgres", () => {
     await expect(exclusions("booking")).resolves.toMatchObject([
       {
         definition: excludeOver(
-          "(state = ANY (ARRAY['booked'::text, 'held'::text]))"
+          "(status = ANY (ARRAY['booked'::text, 'held'::text]))"
         ),
         name: "booking_no_overlap",
       },
@@ -126,7 +126,7 @@ describe.skipIf(url === undefined)("backstopStep on Postgres", () => {
     await expect(run(backstopStep(heldSchema(false)))).resolves.toBe("ran");
     await expect(exclusions("booking")).resolves.toMatchObject([
       {
-        definition: excludeOver("(state = 'booked'::text)"),
+        definition: excludeOver("(status = 'booked'::text)"),
         name: "booking_no_overlap",
       },
     ]);

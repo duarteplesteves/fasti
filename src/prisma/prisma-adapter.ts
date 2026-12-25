@@ -599,7 +599,6 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
  * The Prisma Adapter, over the tables {@link prismaModels} put in your contract, Plugin tables included. `tx` is Prisma's
  * own transaction, for your writes in the same unit of work.
  *
- * @experimental While Prisma 8 is a release candidate.
  * @returns The Adapter, to pass in `createScheduler`'s `adapter`.
  */
 export function prismaAdapter<DB extends AnyPostgresClient>(

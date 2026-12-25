@@ -14,6 +14,9 @@ import { contractFromJson } from "@prisma/orm-postgres/static";
 import { freshDatabase } from "./postgres.js";
 import type { FreshDatabase } from "./postgres.js";
 
+/** What every test contract requires: the newest Postgres, and transactions. */
+export const requiredCapabilities = [...postgres18, ...postgresDriver] as const;
+
 /** A contract the Postgres client accepts. */
 type AnyContract = Parameters<typeof postgres>[0]["contract"];
 
@@ -103,7 +106,7 @@ export async function pslContract(
     const { contract } = defineConfig({
       contract: {
         path: `${dir}/*.prisma`,
-        requiredCapabilities: [...postgres18, ...postgresDriver],
+        requiredCapabilities,
       },
       output,
     });

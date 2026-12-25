@@ -33,7 +33,11 @@ import {
   uuidIdSchema,
 } from "../test-utils/conformance-schemas.js";
 import { postgresUrl } from "../test-utils/postgres.js";
-import { prismaTestDatabase, pslContract } from "../test-utils/prisma.js";
+import {
+  prismaTestDatabase,
+  pslContract,
+  requiredCapabilities,
+} from "../test-utils/prisma.js";
 import { unwrap } from "../test-utils/results.js";
 import { conformanceCases, runCase, testAdapter } from "../testing/index.js";
 import type { TestAdapterParams, TxProbe } from "../testing/index.js";
@@ -47,7 +51,7 @@ const url = postgresUrl();
  * The four Conformance schemas' tables, a scratch table of the developer's own for the `tx` probe,
  * and the developer's own Resource table, which the integer-id schema references.
  */
-const contract = defineContract({}, (helpers) => {
+const contract = defineContract({ requiredCapabilities }, (helpers) => {
   const testStaff = helpers
     .model("test_staff", {
       fields: {

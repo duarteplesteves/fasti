@@ -8,7 +8,7 @@ import {
   optionalKindsParitySchema,
   renamedParitySchema,
 } from "../test-utils/parity-schemas.js";
-import { pslContract } from "../test-utils/prisma.js";
+import { pslContract, requiredCapabilities } from "../test-utils/prisma.js";
 import { prismaModels } from "./models.js";
 import { renderPrismaSchema } from "./prisma-schema.js";
 
@@ -29,7 +29,7 @@ const v06 = JSON.parse(
 };
 
 /** The developer's Resource model, `test_staff`, beside fasti's: the renamed schema references it. */
-const contract = defineContract({}, (h) => {
+const contract = defineContract({ requiredCapabilities }, (h) => {
   const staff = h
     .model("TestStaff", { fields: { id: h.field.column(h.type.Int4()).id() } })
     .sql({ table: "test_staff" });
@@ -93,7 +93,7 @@ describe("prismaSchema compiles to prismaModels' storage (I-parity)", () => {
   });
 
   it("gives the same storage for nullable `dates`, `json` and `time` columns and a Booking Developer Field", async () => {
-    const ts = defineContract({}, (h) => ({
+    const ts = defineContract({ requiredCapabilities }, (h) => ({
       models: prismaModels(optionalKindsParitySchema, h),
     }));
 

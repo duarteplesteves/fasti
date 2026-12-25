@@ -6,7 +6,7 @@ fasti runs on your database, through an Adapter. It never changes your database 
 | ----------------------------------------- | -------------------------- | -------- | -------------------------------------------- |
 | [Drizzle on Postgres](#drizzle-on-postgres) | Per Resource             | Yes      | `drizzle-orm` 1.0 RC.5+                       |
 | [Drizzle on SQLite](#drizzle-on-sqlite)   | The whole database         | No       | libsql file databases, one writer process     |
-| [Prisma on Postgres](#prisma-on-postgres) | Per Resource               | Yes      | Experimental while Prisma 8 is an RC          |
+| [Prisma on Postgres](#prisma-on-postgres) | Per Resource               | Yes      | `@prisma/orm-postgres` 8.0.1+                 |
 | [Memory](#memory)                         | In process                 | No       | For tests and prototypes                      |
 
 For anything else, [write your own](./custom-adapter.md).
@@ -109,18 +109,20 @@ How it behaves:
 
 ## Prisma on Postgres
 
-Experimental while Prisma 8 is a release candidate. Postgres only. fasti gives your contract a model for the Booking table and for every Plugin table, and Prisma's tooling creates the tables. How depends on what your contract is written in: TypeScript or `.prisma` files.
+Needs Prisma 8.0.1 or later. Postgres only. fasti gives your contract a model for the Booking table and for every Plugin table, and Prisma's tooling creates the tables. How depends on what your contract is written in: TypeScript or `.prisma` files.
 
 ### With a TypeScript contract
 
 Spread `prismaModels` into your contract:
 
 ```typescript
-import { defineContract } from "@prisma/orm-postgres/contract-builder";
+import { defineContract, postgres18, postgresDriver } from "@prisma/orm-postgres/contract-builder";
 import postgres from "@prisma/orm-postgres/runtime";
 import { prismaAdapter, prismaModels } from "@fastijs/scheduler/prisma";
 
-export const contract = defineContract({}, (helpers) => {
+const requiredCapabilities = [...postgres18, ...postgresDriver] as const;
+
+export const contract = defineContract({ requiredCapabilities }, (helpers) => {
   const staff = helpers
     .model("staff", {
       fields: { id: helpers.field.column(helpers.type.Int()).id() },
@@ -138,6 +140,8 @@ export const contract = defineContract({}, (helpers) => {
 const db = postgres({ contract, url: process.env.DATABASE_URL! });
 const adapter = prismaAdapter(db);
 ```
+
+`requiredCapabilities` is Prisma's own list of what your contract needs. Take the one for your oldest Postgres, `postgres15` to `postgres18`, and keep `postgresDriver`: without it Prisma has no transactions, which fasti needs.
 
 ### With a `.prisma` contract
 
@@ -169,6 +173,8 @@ fasti's models go in a file of their own, `fasti.prisma`, which `prisma.config.t
      }),
    });
    ```
+
+   If your `.prisma` files already have a `capabilities` block, as `prisma orm init` writes, leave `requiredCapabilities` out: Prisma refuses both. The block needs `+postgresDriver` too.
 
    Use a glob, not a directory: Prisma doesn't read a directory. Keep `schema` in a module with no side effects, since `prisma.config.ts` imports it.
 

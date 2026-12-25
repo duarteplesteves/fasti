@@ -113,7 +113,6 @@ export function renderPrismaSchema(
  * `.prisma` files, and point `contract.path` at a glob of them. Pass `{ references: { model: "Staff", field: "id" } }`
  * for a foreign key to your Resource model.
  *
- * @experimental While Prisma 8 is a release candidate.
  * @returns The file's text.
  */
 export function prismaSchema(
