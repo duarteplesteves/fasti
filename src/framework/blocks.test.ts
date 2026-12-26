@@ -306,6 +306,33 @@ describe("blocks.create and blocks.list", () => {
     });
   });
 
+  it.each([
+    [[["from"]], "0000-12-31T23:59:59Z", "2030-06-03T09:00:00Z"],
+    [[["to"]], "2030-06-03T09:00:00Z", "+010000-01-01T00:00:00Z"],
+    [[["from"], ["to"]], "0000-12-31T23:59:59Z", "+010000-01-01T00:00:00Z"],
+  ])(
+    "refuses to list outside the supported years at %j, before any Adapter call",
+    async (paths, from, to) => {
+      const scheduler = createScheduler({
+        policies: [],
+        adapter: spyAdapter,
+        schema,
+      });
+
+      const error = errorOf(
+        await scheduler.blocks.list({
+          from: Temporal.Instant.from(from),
+          resourceId: room,
+          to: Temporal.Instant.from(to),
+        })
+      );
+
+      assert(error._tag === "InvalidParams", "expected InvalidParams");
+
+      expect(error.issues.map((i) => i.path)).toStrictEqual(paths);
+    }
+  );
+
   it("an insertRecord that rejects gives AdapterError, and the unit rolls back", async () => {
     const inner = memoryAdapter();
     const boom = new Error("boom");

@@ -22,7 +22,9 @@ const earliest = Temporal.Instant.from("0001-01-01T00:00:00Z");
 const latest = Temporal.Instant.from("+010000-01-01T00:00:00Z");
 
 const earliestMs = earliest.epochMilliseconds;
-const latestMs = latest.epochMilliseconds;
+
+/** `latest` in epoch milliseconds, exclusive. Internal. */
+export const latestMs = latest.epochMilliseconds;
 
 /** Where an issue sits in the params, e.g. `["rules", 0, "end"]`. */
 export type Path = readonly (string | number)[];

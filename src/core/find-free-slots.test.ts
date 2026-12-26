@@ -968,6 +968,15 @@ function gridIn(timezone: string, from: string, to: string) {
   );
 }
 
+/** Each slot of a search as "start–end" in local time. */
+function times(search: Parameters<typeof findFreeSlots>[0]) {
+  return unwrap(findFreeSlots(search)).map(({ end, start }) =>
+    [start, end]
+      .map((t) => t.toPlainTime().toString({ smallestUnit: "minute" }))
+      .join("–")
+  );
+}
+
 describe("findFreeSlots' Grid", () => {
   // Lisbon was on UTC+1 on both dates; epoch milliseconds are negative before 1970.
   describe.each(["2026-05-12", "1969-05-12"])("on %s", (date) => {
@@ -1060,16 +1069,53 @@ describe("findFreeSlots' Grid", () => {
   ])("reaches ADR 019's limits in %s", (timezone, from, to) => {
     expect(gridIn(timezone, from, to)).toHaveLength(2);
   });
-});
 
-/** Each slot of a search as "start–end" in local time. */
-function times(search: Parameters<typeof findFreeSlots>[0]) {
-  return unwrap(findFreeSlots(search)).map(({ end, start }) =>
-    [start, end]
-      .map((t) => t.toPlainTime().toString({ smallestUnit: "minute" }))
-      .join("–")
-  );
-}
+  describe("in the last hour of 9999", () => {
+    const lastHour = {
+      bookings: [],
+      from: Temporal.Instant.from("9999-12-31T23:00:00Z"),
+      relax: ["availability"],
+      resourceId: "doc-1",
+      rules: [],
+      timezone: "UTC",
+      to: Temporal.Instant.from("9999-12-31T23:59:00Z"),
+    } as const;
+
+    // 23:00 fits and 23:30 doesn't: the search fails rather than drop 23:30.
+    it.each([
+      ["fixed", 30],
+      ["chosen", () => 30],
+    ])(
+      "refuses a slot of a %s duration ending in year 10000",
+      (_, duration) => {
+        expect(
+          findFreeSlots({ ...lastHour, duration, interval: 30 })
+        ).toStrictEqual({
+          error: {
+            _tag: "InvalidParams",
+            issues: [
+              {
+                message:
+                  "At 9999-12-31T23:30:00+00:00[UTC]: the slot's end (+010000-01-01T00:00:00Z) is outside the supported years 0001–9999.",
+                path: ["duration"],
+              },
+            ],
+          },
+          ok: false,
+        });
+      }
+    );
+
+    it.each([
+      ["fixed", 59],
+      ["chosen", () => 59],
+    ])("keeps a slot of a %s duration ending in 9999", (_, duration) => {
+      expect(times({ ...lastHour, duration, interval: 60 })).toStrictEqual([
+        "23:00–23:59",
+      ]);
+    });
+  });
+});
 
 /** A local time with its offset, which tells a repeated hour's two occurrences apart. */
 function clock(time: Temporal.ZonedDateTime) {
