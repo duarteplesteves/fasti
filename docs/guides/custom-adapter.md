@@ -12,7 +12,7 @@ import { defineAdapter } from "@fastijs/scheduler/adapter";
 export const myAdapter = defineAdapter<MyTx, "records">((schema) => ({
   getBooking: async (id) => /* BookingRecord | null */,
   listBookings: async ({ resourceId, overlapping }) => /* sorted by start, then id */,
-  // The "records" group: every Plugin table, by logical name (schema.tables).
+  // The "records" group: every Plugin table, by logical name (found through schema.plugins, below).
   getRecord: async (table, id) => /* StoredRecord | null */,
   listRecords: async (table, { resourceId, overlapping }) => /* timed: by start, then id; untimed: by id */,
   withResourceLock: async (resourceId, work) =>
@@ -44,7 +44,9 @@ What to get right:
 
 It stores every Plugin's tables, present and future, so you write it once. A schema whose Plugins declare tables (`availability()`, `blocks()`, …) needs it, and the types enforce it; a schema with none doesn't.
 
-`schema.tables` lists each table's physical name, whether it's `timed` (fasti-owned `start` and `end`), and its columns with their kinds: `text`, `uuid`, `integer`, `boolean`, `instant`, `date` (`Temporal.PlainDate`), `time` (`Temporal.PlainTime`), `json` and `dates` (a list of `PlainDate`). Compare `json` values by content, not by key order.
+Find the tables through `schema.plugins`: each Plugin's `tables` holds its own by logical name, with whether each is `timed` and the `columns` the Plugin declares. fasti's own columns aren't in `columns`: `id` and `resourceId` on every table, `start` and `end` on a timed one. Physical names are apart, by logical name and covering both sorts of column: `schema.names.tables[table]` and `schema.names.columns[table]`. [`adapter-tables.ts`](../../examples/basic/adapter-tables.ts) puts them together, and needs no database to run.
+
+A declared column's `type.kind` is one of `text`, `uuid`, `integer`, `boolean`, `instant`, `date` (`Temporal.PlainDate`), `time` (`Temporal.PlainTime`), `json` and `dates` (a list of `PlainDate`). Compare `json` values by content, not by key order.
 
 ## Test it
 
