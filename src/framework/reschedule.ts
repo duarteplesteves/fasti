@@ -75,6 +75,8 @@ export function reschedule<S extends AnySchema, Tx, R = never>(
   R
 > {
   const { id } = params;
+  // Read once: the caller may change `params` before the locked work runs.
+  const destination = params.resourceId ?? null;
   // Adapters see only ms-floored Instants (Invariant 4).
   const start = floorMs(params.start);
   const end = floorMs(params.end);
@@ -108,7 +110,7 @@ export function reschedule<S extends AnySchema, Tx, R = never>(
   return lockedById(ctx, {
     action: "reschedule",
     also: params.also,
-    destination: params.resourceId ?? null,
+    destination,
     notFound,
     read: (reads) => reads.getBooking(id),
     work: (locked, stored, now) =>
@@ -132,7 +134,7 @@ export function reschedule<S extends AnySchema, Tx, R = never>(
         const placement = {
           end,
           excludeBookingId: id,
-          resourceId: params.resourceId ?? stored.resourceId,
+          resourceId: destination ?? stored.resourceId,
           start,
         };
 

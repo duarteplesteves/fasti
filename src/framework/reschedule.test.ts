@@ -63,6 +63,14 @@ function at(hour: number, minute = 0): Temporal.Instant {
   });
 }
 
+/** `reschedule` params a caller keeps and changes after the call. */
+interface ReusedParams {
+  end: Temporal.Instant;
+  id: BookingId;
+  resourceId?: string;
+  start: Temporal.Instant;
+}
+
 /** A scheduler over `adapter` with weekday availability on `room`, and a 14:00–15:00 Booking there. */
 async function seeded(
   adapter: Adapter<undefined, "records"> = memoryAdapter()
@@ -254,6 +262,59 @@ describe("reschedule", () => {
       })
     ).resolves.toStrictEqual({ ok: true, value: moved });
     expect(locks).toStrictEqual([otherRoom]);
+    await expect(reads.getBooking(booking.id)).resolves.toStrictEqual(moved);
+  });
+
+  it("moves to the Resource it locked when the caller changes resourceId mid-call", async () => {
+    const { adapter, locks } = spyingLocks(memoryAdapter());
+    const { booking, reads, scheduler } = await seeded(adapter);
+
+    unwrap(
+      await scheduler.availability.set({
+        resourceId: otherRoom,
+        rules: [weekdays],
+      })
+    );
+    locks.length = 0;
+
+    const params: ReusedParams = {
+      end: at(15),
+      id: booking.id,
+      resourceId: otherRoom,
+      start: at(14),
+    };
+
+    const pending = scheduler.reschedule(params);
+    params.resourceId = room;
+
+    const moved = { ...booking, resourceId: otherRoom };
+
+    await expect(pending).resolves.toStrictEqual({ ok: true, value: moved });
+    expect(locks).toStrictEqual([otherRoom]);
+    await expect(reads.getBooking(booking.id)).resolves.toStrictEqual(moved);
+  });
+
+  it("stays on the stored Resource it locked when the caller adds a resourceId mid-call", async () => {
+    const { adapter, locks } = spyingLocks(memoryAdapter());
+    const { booking, reads, scheduler } = await seeded(adapter);
+
+    unwrap(
+      await scheduler.availability.set({
+        resourceId: otherRoom,
+        rules: [weekdays],
+      })
+    );
+    locks.length = 0;
+
+    const params: ReusedParams = { end: at(11), id: booking.id, start: at(10) };
+
+    const pending = scheduler.reschedule(params);
+    params.resourceId = otherRoom;
+
+    const moved = { ...booking, end: at(11), start: at(10) };
+
+    await expect(pending).resolves.toStrictEqual({ ok: true, value: moved });
+    expect(locks).toStrictEqual([room]);
     await expect(reads.getBooking(booking.id)).resolves.toStrictEqual(moved);
   });
 
