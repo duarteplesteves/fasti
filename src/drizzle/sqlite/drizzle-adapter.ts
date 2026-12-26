@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import type { SQLiteAsyncDatabase, SQLiteTable } from "drizzle-orm/sqlite-core";
 
 import { defineAdapter } from "../../adapter/contract.js";
@@ -13,6 +14,7 @@ import type {
 } from "../../adapter/contract.js";
 import { serialize } from "../../adapter/queue.js";
 import type { Serialize } from "../../adapter/queue.js";
+import type { ResourceIdOf } from "../../adapter/records.js";
 import type { AnySchema } from "../../schema/define-schema.js";
 import { statusCodec } from "../../schema/status-codec.js";
 import { tablesOf } from "../../schema/table.js";
@@ -62,6 +64,24 @@ function queueOf(db: AnyAsyncSQLiteDatabase): Serialize {
   return queue;
 }
 
+/** The condition that a row of `t` is on the Resource. */
+type OnResource = (t: RecordTable, resourceId: ResourceIdOf<AnySchema>) => SQL;
+
+/**
+ * How `schema`'s Resource ids compare: UUIDs, stored as text, whatever their letter case, as Postgres's `uuid` does; the rest exactly.
+ *
+ * @returns The condition's builder.
+ */
+function onResourceOf(schema: AnySchema): OnResource {
+  if (schema.resource.idType.kind !== "uuid") {
+    return (t, resourceId) => eq(col(t, "resourceId"), resourceId);
+  }
+
+  // The collation must match the index's (`tables.ts`), or SQLite scans the table.
+  return (t, resourceId) =>
+    sql`${col(t, "resourceId")} = ${resourceId} collate nocase`;
+}
+
 /**
  * The rows of `t` on the Resource overlapping the half-open range, sorted by `start`, then `id`.
  *
@@ -70,14 +90,15 @@ function queueOf(db: AnyAsyncSQLiteDatabase): Serialize {
 async function overlapping<S extends AnySchema>(
   q: AnyAsyncSQLiteDatabase,
   t: RecordTable,
-  { overlapping: { from, to }, resourceId }: ListBookingsQuery<S>
+  { overlapping: { from, to }, resourceId }: ListBookingsQuery<S>,
+  onResource: OnResource
 ): Promise<Row[]> {
   const rows = await q
     .select()
     .from(t.table)
     .where(
       and(
-        eq(col(t, "resourceId"), resourceId),
+        onResource(t, resourceId),
         lt(col(t, "start"), new Date(to.epochMilliseconds)),
         gt(col(t, "end"), new Date(from.epochMilliseconds))
       )
@@ -175,7 +196,8 @@ function pluginTablesOf(schema: AnySchema): (table: string) => PluginTable {
  */
 function recordReads<S extends AnySchema>(
   q: AnyAsyncSQLiteDatabase,
-  pluginTable: (table: string) => PluginTable
+  pluginTable: (table: string) => PluginTable,
+  onResource: OnResource
 ): RecordReads<S> {
   return {
     getRecord: async (table, id) => {
@@ -195,7 +217,7 @@ function recordReads<S extends AnySchema>(
             .from(t.table)
             .where(
               and(
-                eq(col(t, "resourceId"), resourceId),
+                onResource(t, resourceId),
                 ...(range === undefined || !def.timed
                   ? []
                   : [
@@ -222,7 +244,8 @@ function recordReads<S extends AnySchema>(
  */
 function recordWrites<S extends AnySchema>(
   tx: AnyAsyncSQLiteDatabase,
-  pluginTable: (table: string) => PluginTable
+  pluginTable: (table: string) => PluginTable,
+  onResource: OnResource
 ): RecordWrites<S> {
   return {
     deleteRecord: async (table, id) => {
@@ -252,7 +275,7 @@ function recordWrites<S extends AnySchema>(
       const { t } = pluginTable(table);
 
       await query("replaceRecords", async () => {
-        await tx.delete(t.table).where(eq(col(t, "resourceId"), resourceId));
+        await tx.delete(t.table).where(onResource(t, resourceId));
 
         // Drizzle refuses an insert of no rows.
         if (records.length > 0) {
@@ -294,12 +317,13 @@ export function createDrizzleAdapter<DB extends AnyAsyncSQLiteDatabase>(
       const bookings = recordTable(table);
       const codec = statusCodec(schema);
       const pluginTable = pluginTablesOf(schema);
+      const onResource = onResourceOf(schema);
 
       function reads(
         q: AnyAsyncSQLiteDatabase
       ): AdapterReads<S> & RecordReads<S> {
         return {
-          ...recordReads<S>(q, pluginTable),
+          ...recordReads<S>(q, pluginTable, onResource),
           getBooking: async (id) => {
             const row = await query(
               "getBooking",
@@ -311,7 +335,7 @@ export function createDrizzleAdapter<DB extends AnyAsyncSQLiteDatabase>(
           listBookings: async (range) => {
             const rows = await query(
               "listBookings",
-              async () => await overlapping(q, bookings, range)
+              async () => await overlapping(q, bookings, range, onResource)
             );
 
             return rows.map((row) => decodeBooking<S>(codec, row));
@@ -331,7 +355,7 @@ export function createDrizzleAdapter<DB extends AnyAsyncSQLiteDatabase>(
           async (tx) =>
             await work({
               ...reads(tx),
-              ...recordWrites<S>(tx, pluginTable),
+              ...recordWrites<S>(tx, pluginTable, onResource),
               // No backstop on SQLite, so never `conflict`.
               insertBooking: async (booking) => {
                 // SAFETY: encodeBooking writes one value per column of bookingTable(schema).

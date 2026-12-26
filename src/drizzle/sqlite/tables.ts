@@ -95,6 +95,18 @@ function resourceIdColumn<S extends AnySchema, C extends AnySQLiteColumn>(
 }
 
 /**
+ * The Resource id as an index's leading column, and its part of the index name. UUIDs are text here, so theirs ignores letter case, as the Adapter's lookups do.
+ * The name differs because drizzle-kit migrates a SQLite index only when its name changes.
+ *
+ * @returns The column, collated when ids are UUIDs, and the name part.
+ */
+function resourceIndexKey(schema: AnySchema, column: AnySQLiteColumn) {
+  return schema.resource.idType.kind === "uuid"
+    ? { column: sql`${column} collate nocase`, name: "resource_nocase" }
+    : { column, name: "resource" };
+}
+
+/**
  * One column per Developer Field or Plugin table column, keyed by logical name; `NOT NULL` when required.
  *
  * @returns The column builders, by logical name.
@@ -137,15 +149,22 @@ export function bookingTable<
   const stored = statusCodec(schema).allStored.map(sqlLiteral).join(", ");
   const table = schema.names.tables.booking;
 
-  return sqliteTable(table, columns, (self) => [
-    index(`${table}_resource_start_idx`).on(
-      self.resourceId,
-      self.start,
-      self.end
-    ),
-    // DDL takes no bind parameters, so the stored values go in as escaped literals.
-    check(`${table}_status_check`, sql`${self.status} in (${sql.raw(stored)})`),
-  ]);
+  return sqliteTable(table, columns, (self) => {
+    const resource = resourceIndexKey(schema, self.resourceId);
+
+    return [
+      index(`${table}_${resource.name}_start_idx`).on(
+        resource.column,
+        self.start,
+        self.end
+      ),
+      // DDL takes no bind parameters, so the stored values go in as escaped literals.
+      check(
+        `${table}_status_check`,
+        sql`${self.status} in (${sql.raw(stored)})`
+      ),
+    ];
+  });
 }
 
 /**
@@ -186,11 +205,13 @@ function pluginTable<S extends AnySchema, C extends AnySQLiteColumn>(
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above.
       const end = self.end as AnySQLiteColumn | undefined;
 
+      const resource = resourceIndexKey(schema, self.resourceId);
+
       return [
         start === undefined || end === undefined
-          ? index(`${table}_resource_idx`).on(self.resourceId)
-          : index(`${table}_resource_start_idx`).on(
-              self.resourceId,
+          ? index(`${table}_${resource.name}_idx`).on(resource.column)
+          : index(`${table}_${resource.name}_start_idx`).on(
+              resource.column,
               start,
               end
             ),

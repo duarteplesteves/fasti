@@ -3,13 +3,23 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { createClient } from "@libsql/client";
+import type { ResultSet } from "@libsql/client";
 import { count } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { drizzle as nodeSqlite } from "drizzle-orm/node-sqlite";
 import type { AnySQLiteTable } from "drizzle-orm/sqlite-core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  assert,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
+import { createScheduler } from "../../framework/create-scheduler.js";
 import type { AnySchema } from "../../schema/define-schema.js";
 import {
   integerIdResources,
@@ -22,6 +32,7 @@ import {
   uuidIdResources,
   uuidIdSchema,
 } from "../../test-utils/conformance-schemas.js";
+import { unwrap } from "../../test-utils/results.js";
 import * as tables from "../../test-utils/sqlite-tables.js";
 import { sqliteTestDatabase } from "../../test-utils/sqlite.js";
 import type { SqliteTestDatabase } from "../../test-utils/sqlite.js";
@@ -52,6 +63,13 @@ const probe: TxProbe<Tx> = {
 };
 
 let database: SqliteTestDatabase;
+
+function uuidScheduler() {
+  return createScheduler({
+    adapter: drizzleAdapter(database.db),
+    schema: uuidIdSchema,
+  });
+}
 
 /** Register the Conformance Suite and the negative control for one schema, each case on emptied tables. */
 function suite<S extends AnySchema>(
@@ -166,6 +184,157 @@ describe("drizzleAdapter on SQLite (libsql)", () => {
     ],
     recordsResources
   );
+
+  describe("a uuid Resource id in another letter case", () => {
+    const [room, otherRoom] = uuidIdResources;
+    const shouted = room.toUpperCase();
+    const relax = ["availability"] as const;
+
+    const slot = {
+      end: Temporal.Instant.from("2030-06-03T10:00:00Z"),
+      start: Temporal.Instant.from("2030-06-03T09:00:00Z"),
+    };
+
+    beforeEach(async () => {
+      for (const t of [
+        tables.uuidBooking,
+        tables.uuidRule,
+        tables.uuidBlock,
+        tables.textBooking,
+      ]) {
+        await database.db.delete(t);
+      }
+    });
+
+    // The Booking table has no foreign key, so either spelling can be the stored one.
+    it.each([
+      ["lowercase", room, shouted],
+      ["uppercase", shouted, room],
+    ])(
+      "conflicts with a Booking stored in %s: book, reschedule, Block and search",
+      async (_label, stored, asked) => {
+        const scheduler = uuidScheduler();
+
+        unwrap(await scheduler.book({ ...slot, relax, resourceId: stored }));
+
+        const again = await scheduler.book({
+          ...slot,
+          relax,
+          resourceId: asked,
+        });
+
+        assert(!again.ok, "expected a conflict");
+
+        expect(again.error).toMatchObject({ _tag: "SlotConflict" });
+
+        const elsewhere = unwrap(
+          await scheduler.book({ ...slot, relax, resourceId: otherRoom })
+        );
+
+        const moved = await scheduler.reschedule({
+          ...slot,
+          id: elsewhere.id,
+          relax,
+          resourceId: asked,
+        });
+
+        assert(!moved.ok, "expected a conflict");
+
+        expect(moved.error).toMatchObject({ _tag: "SlotConflict" });
+
+        const block = await scheduler.blocks.create({
+          ...slot,
+          resourceId: asked,
+        });
+
+        assert(!block.ok, "expected a conflict");
+
+        expect(block.error).toMatchObject({ _tag: "SlotConflict" });
+
+        const slots = unwrap(
+          await scheduler.findSlots({
+            duration: 60,
+            from: slot.start,
+            interval: 60,
+            relax,
+            resourceId: asked,
+            timezone: "UTC",
+            to: slot.end.add({ hours: 1 }),
+          })
+        );
+
+        expect(slots.map((s) => s.start.toInstant().toString())).toStrictEqual([
+          slot.end.toString(),
+        ]);
+      }
+    );
+
+    it("conflicts with a Block", async () => {
+      const scheduler = uuidScheduler();
+
+      unwrap(await scheduler.blocks.create({ ...slot, resourceId: room }));
+
+      const booked = await scheduler.book({
+        ...slot,
+        relax,
+        resourceId: shouted,
+      });
+
+      assert(!booked.ok, "expected a conflict");
+
+      expect(booked.error).toMatchObject({ _tag: "SlotConflict" });
+    });
+
+    it("looks Bookings up through the index, not a scan", async () => {
+      const client = createClient({ url: database.url });
+      const plans: Promise<ResultSet>[] = [];
+
+      const logger = {
+        // The plan doesn't depend on the values, so the parameters stay unbound.
+        logQuery(query: string): void {
+          plans.push(client.execute(`explain query plan ${query}`));
+        },
+      };
+
+      try {
+        await drizzleAdapter(drizzle({ client, logger }))(
+          uuidIdSchema
+        ).listBookings({
+          overlapping: { from: slot.start, to: slot.end },
+          resourceId: shouted,
+        });
+
+        const [plan] = await Promise.all(plans);
+
+        expect(plan?.rows[0]?.["detail"]).toBe(
+          "SEARCH u_reservations USING INDEX u_reservations_resource_nocase_start_idx (u_room_id=? AND u_starts_at<?)"
+        );
+      } finally {
+        client.close();
+      }
+    });
+
+    it("text ids that differ only in case stay two Resources", async () => {
+      const adapter = drizzleAdapter(database.db)(textIdSchema);
+
+      const booking = newBooking(textIdSchema, {
+        optionalFields: "null",
+        resourceId: "staff-a",
+        status: "booked",
+      });
+
+      await insert(adapter, booking);
+
+      const overlapping = { from: booking.start, to: booking.end };
+
+      await expect(
+        adapter.listBookings({ overlapping, resourceId: "staff-a" })
+      ).resolves.toStrictEqual([booking]);
+      await expect(
+        adapter.listBookings({ overlapping, resourceId: "STAFF-A" })
+      ).resolves.toStrictEqual([]);
+    });
+  });
 
   it("completes a burst of more units than libsql's 20 pooled connections", async () => {
     const adapter = drizzleAdapter(database.db)(textIdSchema);

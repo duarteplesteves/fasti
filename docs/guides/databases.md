@@ -105,7 +105,30 @@ How it behaves:
 
 - **The lock is the whole database.** Units on one `db` run one after another, each inside `BEGIN IMMEDIATE`, so writes to different Resources take turns. Waiting never blocks the event loop.
 - **Storage.** Instants are integer milliseconds, Plugin `date` and `time` columns ISO text, `json` and `dates` columns JSON text, and Status `text` with a `CHECK` over its stored values.
-- **Indexes.** The builders declare the same [indexes as on Postgres](#indexes): generate a migration after upgrading.
+- **Indexes.** The builders declare the same [indexes as on Postgres](#indexes): generate a migration after upgrading. With UUID Resource ids they ignore letter case, and are named `<table>_resource_nocase_start_idx` and `<table>_resource_nocase_idx`.
+- **UUID Resource ids ignore letter case.** With `column.uuid()` ids, `0193B6E2-…` and `0193b6e2-…` name the same Resource, as on Postgres. Ids are stored as you wrote them, and `text` ids stay case-sensitive. A foreign key still needs the parent key's exact spelling.
+
+### Upgrading a database with UUID Resource ids
+
+fasti 0.10 and earlier compared UUID Resource ids exactly on SQLite, so one Resource could be booked twice under two spellings. Only schemas with `resource: { idType: column.uuid() }` need these steps.
+
+1. **Look for collisions.** Two rows of your own Resource table whose ids differ only in case are now one Resource to fasti. Any overlaps already booked across two spellings stay as they are. fasti never merges or rewrites them, so decide what to do with each. Look for Blocks and other Plugin records under two spellings the same way: they now belong to one Resource, so replacing its rules, for example, replaces the rules under both.
+
+   ```sql
+   select lower(id), count(*) from rooms group by lower(id) having count(*) > 1;
+
+   -- Overlapping Bookings under two spellings. Filter on your blocking Statuses.
+   select a.id, b.id
+   from booking a
+   join booking b
+     on a."resourceId" = b."resourceId" collate nocase
+     and a."resourceId" < b."resourceId"
+     and a."start" < b."end" and b."start" < a."end";
+   ```
+
+2. **Generate and apply a migration**, as after any upgrade. It replaces the Resource index of the Booking table and of each Plugin table with one that ignores case. Until you apply it, lookups are correct but scan the whole table.
+
+With foreign keys on, deleting a Resource scans fasti's tables that reference it, because SQLite's own check can't use an index that ignores case. If you delete Resources often, add a plain index on the Resource column in a custom migration.
 
 ## Prisma on Postgres
 
