@@ -192,13 +192,22 @@ export type LoadErrorFor<P, A> = LoadErrorOf<Applies<P, A>>;
 /** The names a `relax` value `X` may list; `never` without `relax`. */
 export type RelaxedNames<X> = X extends readonly (infer N)[] ? N : never;
 
-/** The names a `relax` value `X` surely lists: a literal tuple's; none when it may be `undefined`, or a widened array that may be `[]`. */
-type SurelyRelaxed<X> = undefined extends X
-  ? never
-  : X extends readonly unknown[]
-    ? number extends X["length"]
+/**
+ * `true` when every tuple in `X` has a required entry, before any optional or rest one, that can only be the name `N`.
+ * Otherwise `false`, or `boolean` when only some of the tuples do.
+ */
+type SurelyRelaxes<X, N> = X extends readonly [infer H, ...infer Rest]
+  ? [H, N] extends [N, H]
+    ? true
+    : SurelyRelaxes<Rest, N>
+  : false;
+
+/** The Violations in union `W` that can still refuse the call: those whose Policy `X` doesn't surely relax. */
+type Unrelaxed<W, X> =
+  W extends Violation<string, unknown>
+    ? [SurelyRelaxes<X, W["policy"]>] extends [true]
       ? never
-      : X[number]
+      : W
     : never;
 
 /** `V` with `Waived` added; a repeat cancel ran no Policy, so it never carries it. */
@@ -233,10 +242,10 @@ export type WithWaived<V, W extends Violation<string, unknown>, X> = [
 
 /** `PolicyViolation` of the applicable Policies `W` that `X` doesn't surely relax; `never` when it relaxes them all. */
 export type PolicyErrorOf<W extends Violation<string, unknown>, X> = [
-  Exclude<W, { readonly policy: SurelyRelaxed<X> }>,
+  Unrelaxed<W, X>,
 ] extends [never]
   ? never
-  : PolicyViolation<Exclude<W, { readonly policy: SurelyRelaxed<X> }>>;
+  : PolicyViolation<Unrelaxed<W, X>>;
 
 /** Duplicate names in a Policy tuple are a type error. */
 export type UniqueNames<

@@ -389,7 +389,7 @@ describe("Policy definition on edges", () => {
 });
 
 /** Never called: only the types are checked. */
-function calls() {
+function calls(either: "intoMissed" | "noShowOnly") {
   const scheduler = createScheduler({
     adapter: memoryAdapter(),
     policies: [intoMissed, noShowOnly],
@@ -409,6 +409,12 @@ function calls() {
       from: "booked",
       id,
       relax: ["noShowOnly"],
+      to: "missed",
+    }),
+    relaxedEither: scheduler.transition({
+      from: "booked",
+      id,
+      relax: [either],
       to: "missed",
     }),
     unpoliced: scheduler.transition({
@@ -455,6 +461,11 @@ describe("Policy types on edges", () => {
       Extract<Settled<"relaxed">, { ok: false }>["error"]
     >().toEqualTypeOf<
       TransitionError<typeof schema> | PolicyViolation<IntoMissed>
+    >();
+    expectTypeOf<
+      Extract<Settled<"relaxedEither">, { ok: false }>["error"]
+    >().toEqualTypeOf<
+      TransitionError<typeof schema> | PolicyViolation<IntoMissed | NoShowOnly>
     >();
   });
 });
