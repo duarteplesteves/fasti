@@ -307,7 +307,7 @@ describe("drizzleAdapter on SQLite (libsql)", () => {
         const [plan] = await Promise.all(plans);
 
         expect(plan?.rows[0]?.["detail"]).toBe(
-          "SEARCH u_reservations USING INDEX u_reservations_resource_start_idx (u_room_id=? AND u_starts_at<?)"
+          "SEARCH u_reservations USING INDEX u_reservations_resource_nocase_start_idx (u_room_id=? AND u_starts_at<?)"
         );
       } finally {
         client.close();
