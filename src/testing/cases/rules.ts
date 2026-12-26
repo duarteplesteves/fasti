@@ -7,6 +7,7 @@ import type { AnySchema } from "../../schema/define-schema.js";
 import type { ConformanceCase } from "../conformance-case.js";
 import { ruleRow } from "../fixtures.js";
 import { pluginRecords } from "../plugin-stores.js";
+import { otherCase } from "./search.js";
 
 function date(iso: string): Temporal.PlainDate {
   return Temporal.PlainDate.from(iso);
@@ -122,6 +123,30 @@ export const ruleCases: readonly ConformanceCase[] = [
       expect(await rowsOf(adapter, resources[1])).toStrictEqual(kept);
 
       await replace(adapter, resources[0], []);
+
+      expect(await rowsOf(adapter, resources[0])).toStrictEqual([]);
+      expect(await rowsOf(adapter, resources[1])).toStrictEqual(kept);
+    },
+    tags: ["availability"],
+  },
+  {
+    name: "a uuid Resource's rules are listed and cleared under either letter case",
+    async run(ctx) {
+      const { resources, schema } = ctx;
+      const adapter = pluginRecords(ctx, "availability");
+      const alternate = otherCase(schema, resources[0]);
+
+      if (alternate === null) {
+        return;
+      }
+
+      const [first, second, third] = rules;
+      const written = await replace(adapter, resources[0], [first, second]);
+      const kept = await replace(adapter, resources[1], [third]);
+
+      expect(await rowsOf(adapter, alternate)).toStrictEqual(byId(written));
+
+      await replace(adapter, alternate, []);
 
       expect(await rowsOf(adapter, resources[0])).toStrictEqual([]);
       expect(await rowsOf(adapter, resources[1])).toStrictEqual(kept);

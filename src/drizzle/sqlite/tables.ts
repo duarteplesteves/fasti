@@ -95,6 +95,17 @@ function resourceIdColumn<S extends AnySchema, C extends AnySQLiteColumn>(
 }
 
 /**
+ * The Resource id as an index's leading column. UUIDs are text here, so theirs ignores letter case, as the Adapter's lookups do.
+ *
+ * @returns The column, collated when ids are UUIDs.
+ */
+function resourceIndexColumn(schema: AnySchema, column: AnySQLiteColumn) {
+  return schema.resource.idType.kind === "uuid"
+    ? sql`${column} collate nocase`
+    : column;
+}
+
+/**
  * One column per Developer Field or Plugin table column, keyed by logical name; `NOT NULL` when required.
  *
  * @returns The column builders, by logical name.
@@ -139,7 +150,7 @@ export function bookingTable<
 
   return sqliteTable(table, columns, (self) => [
     index(`${table}_resource_start_idx`).on(
-      self.resourceId,
+      resourceIndexColumn(schema, self.resourceId),
       self.start,
       self.end
     ),
@@ -188,9 +199,11 @@ function pluginTable<S extends AnySchema, C extends AnySQLiteColumn>(
 
       return [
         start === undefined || end === undefined
-          ? index(`${table}_resource_idx`).on(self.resourceId)
+          ? index(`${table}_resource_idx`).on(
+              resourceIndexColumn(schema, self.resourceId)
+            )
           : index(`${table}_resource_start_idx`).on(
-              self.resourceId,
+              resourceIndexColumn(schema, self.resourceId),
               start,
               end
             ),

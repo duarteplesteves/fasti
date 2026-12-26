@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import type { BookingRecord } from "../../adapter/records.js";
+import type { BookingRecord, ResourceIdOf } from "../../adapter/records.js";
 import type { BookingId } from "../../core/types.js";
 import type { AnySchema } from "../../schema/define-schema.js";
 import type { CaseContext, ConformanceCase } from "../conformance-case.js";
@@ -38,6 +38,28 @@ function bookingAt<S extends AnySchema, Tx>(
     end: at(`2030-03-04T${to}:00Z`),
     start: at(`2030-03-04T${from}:00Z`),
   };
+}
+
+/**
+ * `id` in the other letter case: another spelling of the same Resource when ids are UUIDs.
+ *
+ * @returns The other spelling, or `null` when `schema`'s ids aren't UUIDs or `id` has no letters.
+ */
+export function otherCase<S extends AnySchema>(
+  schema: S,
+  id: ResourceIdOf<S>
+): ResourceIdOf<S> | null {
+  if (schema.resource.idType.kind !== "uuid") {
+    return null;
+  }
+
+  const spelled = String(id);
+  const upper = spelled.toUpperCase();
+  const other = spelled === upper ? spelled.toLowerCase() : upper;
+
+  // SAFETY: the kind is uuid, so ids are strings, and a UUID in another case is still a UUID.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the conditional type can't follow the runtime check.
+  return other === spelled ? null : (other as ResourceIdOf<S>);
 }
 
 const wholeDay = {
@@ -124,6 +146,33 @@ export const searchCases: readonly ConformanceCase[] = [
           resourceId: resources[0],
         })
       ).toStrictEqual(mine);
+    },
+    tags: [],
+  },
+  {
+    name: "listBookings finds a uuid Resource's Bookings under either letter case, inside and outside the lock",
+    async run(ctx) {
+      const { adapter, resources, schema } = ctx;
+      const resourceId = otherCase(schema, resources[0]);
+
+      if (resourceId === null) {
+        return;
+      }
+
+      const slot = { from: "09:00", status: "booked", to: "10:00" };
+      const mine = bookingAt(ctx, { ...slot, resource: 0 });
+      const query = { overlapping: wholeDay, resourceId };
+
+      await insert(adapter, mine);
+      await insert(adapter, bookingAt(ctx, { ...slot, resource: 1 }));
+
+      expect(await adapter.listBookings(query)).toStrictEqual([mine]);
+      expect(
+        await adapter.withResourceLock(
+          resourceId,
+          async (locked) => await locked.listBookings(query)
+        )
+      ).toStrictEqual([mine]);
     },
     tags: [],
   },

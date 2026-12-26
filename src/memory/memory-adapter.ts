@@ -114,7 +114,7 @@ export interface CreateMemoryAdapterParams {
 /** A record with a time range. */
 interface Ranged {
   readonly id: string;
-  readonly resourceId: unknown;
+  readonly resourceId: StoredValue;
   readonly start: Temporal.Instant;
   readonly end: Temporal.Instant;
 }
@@ -128,18 +128,48 @@ function byStart(a: Ranged, b: Ranged): number {
 }
 
 /**
+ * A UUID in lowercase; anything else as it is.
+ *
+ * @returns The value to compare.
+ */
+function uuidKey(id: StoredValue | undefined): StoredValue | undefined {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- a stored value isn't typed by its column; a UUID one is a string.
+  return typeof id === "string" ? id.toLowerCase() : id;
+}
+
+/** Whether two Resource ids name the same Resource. */
+type SameResource = (
+  a: StoredValue | undefined,
+  b: StoredValue | undefined
+) => boolean;
+
+/**
+ * How `schema`'s Resource ids compare: UUIDs whatever their letter case, as Postgres's `uuid` does; the rest exactly.
+ *
+ * @returns The comparison.
+ */
+function sameResourceOf(schema: AnySchema): SameResource {
+  if (schema.resource.idType.kind !== "uuid") {
+    return (a, b) => a === b;
+  }
+
+  return (a, b) => uuidKey(a) === uuidKey(b);
+}
+
+/**
  * The records of one Resource overlapping the half-open range, sorted by `start`, then `id`.
  *
  * @returns The overlapping records.
  */
 function overlapping<R extends Ranged>(
   records: Iterable<R>,
-  { overlapping: { from, to }, resourceId }: ListBookingsQuery<AnySchema>
+  { overlapping: { from, to }, resourceId }: ListBookingsQuery<AnySchema>,
+  sameResource: SameResource
 ): R[] {
   return [...records]
     .filter(
       (r) =>
-        r.resourceId === resourceId &&
+        sameResource(r.resourceId, resourceId) &&
         Temporal.Instant.compare(r.start, to) < 0 &&
         Temporal.Instant.compare(r.end, from) > 0
     )
@@ -154,10 +184,11 @@ function overlapping<R extends Ranged>(
 function recordsOn(
   store: Store,
   table: string,
-  resourceId: StoredValue
+  resourceId: StoredValue,
+  sameResource: SameResource
 ): StoredRecord[] {
-  return [...(store.records.get(table)?.values() ?? [])].filter(
-    (r) => r["resourceId"] === resourceId
+  return [...(store.records.get(table)?.values() ?? [])].filter((r) =>
+    sameResource(r["resourceId"], resourceId)
   );
 }
 
@@ -168,13 +199,14 @@ function recordsOn(
  */
 function readsOf<S extends AnySchema>(
   current: () => Store,
-  timed: ReadonlySet<string>
+  timed: ReadonlySet<string>,
+  sameResource: SameResource
 ): AdapterReads<S> & RecordReads<S> {
   return {
     getRecord: async (table, id) =>
       current().records.get(table)?.get(id) ?? null,
     listRecords: async (table, { overlapping: range, resourceId }) => {
-      const rows = recordsOn(current(), table, resourceId);
+      const rows = recordsOn(current(), table, resourceId, sameResource);
 
       if (!timed.has(table)) {
         return rows.toSorted(byId);
@@ -186,7 +218,7 @@ function readsOf<S extends AnySchema>(
 
       return range === undefined
         ? ranged.toSorted(byStart)
-        : overlapping(ranged, { overlapping: range, resourceId });
+        : overlapping(ranged, { overlapping: range, resourceId }, sameResource);
     },
     // SAFETY: every stored Booking was inserted through an adapter bound to this same schema.
     getBooking: async (id) =>
@@ -195,7 +227,11 @@ function readsOf<S extends AnySchema>(
     // SAFETY: as in getBooking.
     listBookings: async (query) =>
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above.
-      overlapping(current().bookings.values(), query) as BookingRecord<S>[],
+      overlapping(
+        current().bookings.values(),
+        query,
+        sameResource
+      ) as BookingRecord<S>[],
   };
 }
 
@@ -206,7 +242,8 @@ function readsOf<S extends AnySchema>(
  */
 function lockedOn<S extends AnySchema>(
   draft: Store,
-  timed: ReadonlySet<string>
+  timed: ReadonlySet<string>,
+  sameResource: SameResource
 ): LockedAdapter<S, undefined, "records"> {
   /**
    * The draft's records of `table`, made on first use.
@@ -233,7 +270,7 @@ function lockedOn<S extends AnySchema>(
   }
 
   return {
-    ...readsOf<S>(() => draft, timed),
+    ...readsOf<S>(() => draft, timed, sameResource),
     deleteRecord: async (table, id) =>
       rowsOf(table).delete(id)
         ? { ok: true }
@@ -244,7 +281,7 @@ function lockedOn<S extends AnySchema>(
     replaceRecords: async (table, { records, resourceId }) => {
       const rows = rowsOf(table);
 
-      for (const { id } of recordsOn(draft, table, resourceId)) {
+      for (const { id } of recordsOn(draft, table, resourceId, sameResource)) {
         rows.delete(id);
       }
 
@@ -308,11 +345,12 @@ export function createMemoryAdapter({
   // shortcut: O(n) copy per unit of work; fine for tests, replace with a write log if anyone benchmarks it.
   async function run<S extends AnySchema, T>(
     timed: ReadonlySet<string>,
+    sameResource: SameResource,
     work: (locked: LockedAdapter<S, undefined, "records">) => Promise<T>
   ): Promise<T> {
     const draft = draftOf(store);
 
-    const value = await work(lockedOn<S>(draft, timed));
+    const value = await work(lockedOn<S>(draft, timed, sameResource));
 
     // Commit is the swap; a rejection above drops the draft.
     store = draft;
@@ -330,14 +368,16 @@ export function createMemoryAdapter({
           .map(([name]) => name)
       );
 
+      const sameResource = sameResourceOf(schema);
+
       return {
-        ...readsOf<S>(() => store, timed),
+        ...readsOf<S>(() => store, timed, sameResource),
         withResourceLock: async (_resourceId, work) => {
           if (!lock) {
-            return await run(timed, work);
+            return await run(timed, sameResource, work);
           }
 
-          return await queue(async () => await run(timed, work));
+          return await queue(async () => await run(timed, sameResource, work));
         },
       };
     }
