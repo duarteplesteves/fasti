@@ -43,7 +43,7 @@ import {
 } from "../../test-utils/conformance-schemas.js";
 import { postgresUrl, testDatabase } from "../../test-utils/postgres.js";
 import type { TestDatabase } from "../../test-utils/postgres.js";
-import { unwrap } from "../../test-utils/results.js";
+import { issuePaths, unwrap } from "../../test-utils/results.js";
 import { insert, newBooking } from "../../testing/fixtures.js";
 import { conformanceCases, runCase, testAdapter } from "../../testing/index.js";
 import type { TestAdapterParams, TxProbe } from "../../testing/index.js";
@@ -122,6 +122,19 @@ function at(hour: number): Temporal.Instant {
 }
 
 let database: TestDatabase;
+
+/** A rule open on UTC Mondays from `start` to `end`. */
+function mondays(start: string, end: string) {
+  return {
+    exceptions: [],
+    recurrence: { daysOfWeek: [1], frequency: "weekly", interval: 1 },
+    timeWindow: {
+      end: Temporal.PlainTime.from(end),
+      start: Temporal.PlainTime.from(start),
+    },
+    timezone: "UTC",
+  } as const;
+}
 
 /** Register the Conformance Suite and the negative control for one schema, each case on emptied tables. */
 function suite<S extends AnySchema>(
@@ -380,6 +393,81 @@ describe.skipIf(url === undefined)("drizzleAdapter on Postgres", () => {
     expect(slots.map((s) => s.start.toInstant().toString())).toStrictEqual([
       at(10).toString(),
     ]);
+  });
+
+  describe("availability window edges", () => {
+    const [resourceId] = uuidIdResources;
+
+    beforeEach(async () => {
+      await database.db.execute(
+        sql`truncate ${tables.uuidBooking}, ${tables.uuidRule}, ${tables.uuidBlock}`
+      );
+    });
+
+    it.each([
+      { end: "23:59:59.999", slots: 14, start: "09:00" },
+      { end: "23:59:59.999999", slots: 14, start: "09:00" },
+      { end: "17:00:00.5", slots: 7, start: "09:00:00.123456" },
+      { end: "09:00:00.000002", slots: 0, start: "09:00:00.000001" },
+    ])("$start to $end round-trips", async ({ end, slots, start }) => {
+      const scheduler = createScheduler({
+        adapter: drizzleAdapter(database.db),
+        schema: uuidIdSchema,
+      });
+
+      const rules = [mondays(start, end)];
+
+      unwrap(await scheduler.availability.set({ resourceId, rules }));
+
+      expect(
+        unwrap(await scheduler.availability.get({ resourceId }))
+      ).toStrictEqual(rules);
+      expect(
+        unwrap(
+          await scheduler.findSlots({
+            duration: 60,
+            from: at(0),
+            interval: 60,
+            resourceId,
+            timezone: "UTC",
+            to: at(24),
+          })
+        )
+      ).toHaveLength(slots);
+    });
+
+    it.each([
+      { edges: ["end"], end: "23:59:59.999999999", start: "09:00" },
+      {
+        edges: ["start", "end"],
+        end: "09:00:00.0000002",
+        start: "09:00:00.0000001",
+      },
+    ])(
+      "$start to $end is refused, and the stored rules stay readable",
+      async ({ edges, end, start }) => {
+        const scheduler = createScheduler({
+          adapter: drizzleAdapter(database.db),
+          schema: uuidIdSchema,
+        });
+
+        const rules = [mondays("09:00", "17:00")];
+
+        unwrap(await scheduler.availability.set({ resourceId, rules }));
+
+        expect(
+          issuePaths(
+            await scheduler.availability.set({
+              resourceId,
+              rules: [mondays(start, end)],
+            })
+          )
+        ).toStrictEqual(edges.map((edge) => ["rules", 0, "timeWindow", edge]));
+        expect(
+          unwrap(await scheduler.availability.get({ resourceId }))
+        ).toStrictEqual(rules);
+      }
+    );
   });
 
   describe("transient errors (ADR 008)", () => {

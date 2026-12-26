@@ -222,6 +222,7 @@ const rules = await scheduler.availability.get({ resourceId: "room-1" });
 - `set` replaces the Resource's whole set of rules; `[]` clears it.
 - Days are ISO: 1 is Monday, 7 is Sunday.
 - A window can't cross midnight: use two rules.
+- `timeWindow` edges go down to the microsecond. A finer one is `InvalidParams`, so end a day at `23:59:59.999999`, not `23:59:59.999999999`. Rules saved before this check may need [a repair](./databases.md#rules-finer-than-a-microsecond).
 - A Booking must fit inside a single window: 12:00–14:00 doesn't fit 09:00–13:00 plus 13:00–17:00.
 
 ## Diagnostics

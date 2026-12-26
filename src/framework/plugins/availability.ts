@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 
 import { windowFit } from "../../core/availability.js";
-import { checkRules } from "../../core/checks.js";
+import { MAX_RULES, checkRules } from "../../core/checks.js";
+import type { CheckIssue } from "../../core/checks.js";
 import { checked } from "../../core/result.js";
 import type { InvalidParams } from "../../core/result.js";
 import type { AvailabilityRule, InstantRange } from "../../core/types.js";
@@ -126,6 +127,32 @@ function toColumns(rule: RuleRecord) {
 }
 
 /**
+ * Window edges to the microsecond only: Postgres rounds a finer `time`, and 23:59:59.999999999 up to a 24:00 no PlainTime can hold.
+ *
+ * @returns One issue per finer edge; none for more than `MAX_RULES` rules, which `checkRules` refuses.
+ */
+function checkEdgePrecision(
+  rules: readonly AvailabilityRuleInput[]
+): CheckIssue[] {
+  if (rules.length > MAX_RULES) {
+    return [];
+  }
+
+  return rules.flatMap(({ timeWindow }, i) =>
+    (["start", "end"] as const).flatMap((edge) =>
+      timeWindow[edge].nanosecond === 0
+        ? []
+        : [
+            {
+              message: `timeWindow.${edge} (${timeWindow[edge].toString()}) is finer than a microsecond, which not every database can store. Use at most 6 decimal places.`,
+              path: ["rules", i, "timeWindow", edge],
+            },
+          ]
+    )
+  );
+}
+
+/**
  * Availability Rules on `scheduler.availability`, and the `availability` Policy: a Booking must fit inside one of its
  * Resource's availability windows (ADR 014). Without this Plugin, all time outside Bookings and busy time is bookable.
  * Install it first in `plugins`: Policies run in install order, so its Violation then comes first (R6).
@@ -157,7 +184,10 @@ export function availability() {
 
           // Before any Adapter call (Invariant 5).
           const valid = checked(
-            checkRules(rules.map((r) => ({ ...r, resourceId: coreId }))),
+            [
+              ...checkRules(rules.map((r) => ({ ...r, resourceId: coreId }))),
+              ...checkEdgePrecision(rules),
+            ],
             (): readonly RuleRecord[] =>
               rules.map((r) => ({ ...r, exceptions: r.exceptions ?? [] }))
           );

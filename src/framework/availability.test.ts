@@ -135,6 +135,59 @@ describe("availability", () => {
     ).toStrictEqual([saturdays]);
   });
 
+  it("a window edge finer than a microsecond gives InvalidParams and keeps the stored rules", async () => {
+    const scheduler = setup();
+
+    await scheduler.availability.set({ resourceId: room, rules: [saturdays] });
+
+    const result = await scheduler.availability.set({
+      resourceId: room,
+      rules: [
+        {
+          ...mornings,
+          timeWindow: window("09:00:00.000001", "23:59:59.999999"),
+        },
+        { ...mornings, timeWindow: window("09:00:00.000000001", "12:00") },
+        { ...mornings, timeWindow: window("09:00", "23:59:59.999999999") },
+      ],
+    });
+
+    expect(issuePaths(result)).toStrictEqual([
+      ["rules", 1, "timeWindow", "start"],
+      ["rules", 2, "timeWindow", "end"],
+    ]);
+    expect(
+      unwrap(await scheduler.availability.get({ resourceId: room }))
+    ).toStrictEqual([saturdays]);
+  });
+
+  it("stores window edges to the microsecond", async () => {
+    const scheduler = setup();
+
+    const rule = {
+      ...saturdays,
+      timeWindow: window("09:00:00.000001", "23:59:59.999999"),
+    };
+
+    await scheduler.availability.set({ resourceId: room, rules: [rule] });
+
+    expect(
+      unwrap(await scheduler.availability.get({ resourceId: room }))
+    ).toStrictEqual([rule]);
+  });
+
+  it("too many rules is one issue, whatever their window edges", async () => {
+    const result = await setup().availability.set({
+      resourceId: room,
+      rules: Array.from({ length: 101 }, () => ({
+        ...mornings,
+        timeWindow: window("09:00", "23:59:59.999999999"),
+      })),
+    });
+
+    expect(issuePaths(result)).toStrictEqual([["rules"]]);
+  });
+
   it("a veto keeps the stored rules, even when `also` mutated `previous`", async () => {
     const scheduler = setup();
 
