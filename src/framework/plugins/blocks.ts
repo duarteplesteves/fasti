@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { checkInstantRange } from "../../core/checks.js";
+import { checkInstant, checkInstantRange } from "../../core/checks.js";
 import { checked } from "../../core/result.js";
 import type { InvalidParams } from "../../core/result.js";
 import type { BlockId } from "../../core/types.js";
@@ -348,17 +348,20 @@ function blocksPlugin(fields: Fields) {
           const from = floorMs(params.from);
           const to = floorMs(params.to);
 
-          const range = checked(
-            Temporal.Instant.compare(from, to) < 0
-              ? []
-              : [
-                  {
-                    message: `to (${to.toString()}) must be after from (${from.toString()}).`,
-                    path: ["to"],
-                  },
-                ],
-            () => null
-          );
+          const issues = [
+            ...checkInstant(from, ["from"]),
+            ...checkInstant(to, ["to"]),
+          ];
+
+          if (issues.length === 0 && Temporal.Instant.compare(from, to) >= 0) {
+            issues.push({
+              message: `to (${to.toString()}) must be after from (${from.toString()}).`,
+              path: ["to"],
+            });
+          }
+
+          // Before any Adapter call (Invariant 5).
+          const range = checked(issues, () => null);
 
           return range.ok
             ? records.block.list({

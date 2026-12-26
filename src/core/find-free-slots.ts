@@ -6,6 +6,7 @@ import {
   checkPositiveInteger,
   checkResourceInputs,
   checkTimeZone,
+  latestMs,
 } from "./checks.js";
 import type { CheckIssue } from "./checks.js";
 import { ceilToMs, floorToMs } from "./exact-time.js";
@@ -361,7 +362,7 @@ export function checkSearch({
 /**
  * Checks a search, then lists its Grid times, each with its duration: every one is chosen here, before any read. Internal.
  *
- * @returns The candidates, or `InvalidParams`: `checkSearch`'s issues, or one for the first start past the limit or given a bad duration.
+ * @returns The candidates, or `InvalidParams`: `checkSearch`'s issues, or one for the first start past the limit, given a bad duration or whose slot ends after year 9999.
  */
 export function searchCandidates(
   search: GridSearch
@@ -405,7 +406,21 @@ export function searchCandidates(
         longest = Math.max(longest, minutes);
       }
 
-      ranges.push({ endMs: startMs + minutes * 60_000, startMs });
+      const endMs = startMs + minutes * 60_000;
+
+      // `book` would refuse this slot. Fail rather than leave it out: nothing is truncated (ADR 019).
+      if (endMs >= latestMs) {
+        const end = Temporal.Instant.fromEpochMilliseconds(endMs);
+
+        issues.push({
+          message: `At ${zoned(startMs, timezone).toString()}: the slot's end (${end.toString()}) is outside the supported years 0001–9999.`,
+          path: ["duration"],
+        });
+
+        break;
+      }
+
+      ranges.push({ endMs, startMs });
     }
   }
 

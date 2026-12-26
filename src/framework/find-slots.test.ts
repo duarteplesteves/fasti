@@ -66,6 +66,13 @@ function query(to: Temporal.Instant) {
   };
 }
 
+/** The last hour of the supported years (ADR 019). */
+const lastHour = {
+  from: Temporal.Instant.from("9999-12-31T23:00:00Z"),
+  timezone: "UTC",
+  to: Temporal.Instant.from("9999-12-31T23:59:00Z"),
+};
+
 describe("findSlots", () => {
   it("returns free slots zoned in the caller's timezone, with the typed resourceId", async () => {
     const scheduler = createScheduler({
@@ -178,6 +185,9 @@ describe("findSlots", () => {
     // 30-minute Grid: 10,001 Grid times, one over the limit (ADR 019).
     ["to", { to: from.add({ minutes: 30 * 10_001 }) }],
     ["from", { from: Temporal.Instant.from("-000001-01-01T00:00:00Z") }],
+    // The slot at 23:30 would end in year 10000.
+    ["duration", { ...lastHour, duration: 30 }],
+    ["duration", { ...lastHour, duration: () => 30 }],
   ] as const)(
     "refuses an invalid %s with InvalidParams, before any Adapter call",
     async (path, change) => {
@@ -202,6 +212,43 @@ describe("findSlots", () => {
       expect(result.error.issues.map((i) => i.path)).toStrictEqual([[path]]);
     }
   );
+
+  it("offers a slot late in 9999 that can be booked, though `to` plus the duration is in year 10000", async () => {
+    const scheduler = createScheduler({
+      adapter: memoryAdapter(),
+      policies: [],
+      schema,
+    });
+
+    const relax = ["availability"] as const;
+
+    const [slot, ...others] = unwrap(
+      await scheduler.findSlots({
+        ...lastHour,
+        duration: 30,
+        interval: 60,
+        relax,
+        resourceId: room,
+      })
+    );
+
+    assert(slot, "expected a slot");
+
+    expect(others).toStrictEqual([]);
+
+    const booked = unwrap(
+      await scheduler.book({
+        end: slot.end.toInstant(),
+        relax,
+        resourceId: room,
+        start: slot.start.toInstant(),
+      })
+    );
+
+    expect(booked.end).toStrictEqual(
+      Temporal.Instant.from("9999-12-31T23:30:00Z")
+    );
+  });
 
   it("reports a bad relax together with the search's own issues", async () => {
     const adapter = defineAdapter<undefined, "records">(() => ({
