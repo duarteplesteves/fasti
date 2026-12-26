@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
+import type { Recurrence } from "../core/types.js";
 import type {
   AdapterError,
   InvalidParams,
@@ -42,6 +43,24 @@ const saturdays = {
   timeWindow: window("10:00", "14:00"),
   timezone: "Europe/Lisbon",
 } as const;
+
+/** Monday mornings, every week; built fresh, so a test can mutate it. */
+function weekly() {
+  const recurrence: Recurrence = {
+    daysOfWeek: [1],
+    frequency: "weekly",
+    interval: 1,
+  };
+
+  return { ...mornings, recurrence };
+}
+
+/** The interval of each rule stored on `room`, from a fresh read. */
+async function storedIntervals(scheduler: ReturnType<typeof setup>) {
+  const rules = unwrap(await scheduler.availability.get({ resourceId: room }));
+
+  return rules.map((r) => r.recurrence.interval);
+}
 
 function setup() {
   return createScheduler({ policies: [], adapter: memoryAdapter(), schema });
@@ -114,6 +133,54 @@ describe("availability", () => {
     expect(
       unwrap(await scheduler.availability.get({ resourceId: room }))
     ).toStrictEqual([saturdays]);
+  });
+
+  it("a veto keeps the stored rules, even when `also` mutated `previous`", async () => {
+    const scheduler = setup();
+
+    await scheduler.availability.set({ resourceId: room, rules: [weekly()] });
+
+    const result = await scheduler.availability.set({
+      also: ({ previous }) => {
+        for (const rule of previous) {
+          rule.recurrence.interval = 2;
+        }
+
+        return { error: "veto", ok: false };
+      },
+      resourceId: room,
+      rules: [],
+    });
+
+    expect(result).toStrictEqual({
+      error: { _tag: "Vetoed", reason: "veto" },
+      ok: false,
+    });
+    await expect(storedIntervals(scheduler)).resolves.toStrictEqual([1]);
+  });
+
+  it("mutating a rule after set leaves the stored one as it was", async () => {
+    const scheduler = setup();
+    const rule = weekly();
+
+    await scheduler.availability.set({ resourceId: room, rules: [rule] });
+    rule.recurrence.interval = 2;
+
+    await expect(storedIntervals(scheduler)).resolves.toStrictEqual([1]);
+  });
+
+  it("mutating a rule from get leaves the stored one as it was", async () => {
+    const scheduler = setup();
+
+    await scheduler.availability.set({ resourceId: room, rules: [weekly()] });
+
+    for (const rule of unwrap(
+      await scheduler.availability.get({ resourceId: room })
+    )) {
+      rule.recurrence.interval = 2;
+    }
+
+    await expect(storedIntervals(scheduler)).resolves.toStrictEqual([1]);
   });
 
   it("types: get's value feeds set's rules; exact error unions", () => {
