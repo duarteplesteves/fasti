@@ -52,6 +52,16 @@ function wreck(
   }
 }
 
+/** `{ a: 1 }` with no prototype, fresh each time. */
+function bare(): Record<string, number> {
+  // SAFETY: a new object with no keys yet fits any record type.
+  const json = Object.create(null) as Record<string, number>;
+
+  json["a"] = 1;
+
+  return json;
+}
+
 function setup() {
   return memoryAdapter()(recordsSchema);
 }
@@ -102,6 +112,30 @@ describe("memoryAdapter keeps stored values apart from its callers'", () => {
     wreck(input);
 
     await expect(adapter.getRecord(table, id)).resolves.toStrictEqual(fresh());
+  });
+
+  it("copies a JSON object without a prototype too, and compares it by value", async () => {
+    const adapter = setup();
+
+    const json = bare();
+
+    await insert(adapter, { ...fresh(), json });
+    json["a"] = 2;
+
+    await expect(adapter.getRecord(table, id)).resolves.toStrictEqual({
+      ...fresh(),
+      json: { a: 1 },
+    });
+    await expect(
+      adapter.withResourceLock(
+        resourceId,
+        async (locked) =>
+          await locked.updateRecord(table, {
+            changes: { text: "changed" },
+            expected: { ...fresh(), json: bare() },
+          })
+      )
+    ).resolves.toStrictEqual({ ok: true });
   });
 
   it("mutating a replacement record leaves the stored one", async () => {

@@ -28,7 +28,8 @@ function isJsonObject(
   v: StoredValue | undefined
 ): v is Readonly<Record<string, Json>> {
   return (
-    v instanceof Object &&
+    typeof v === "object" &&
+    v !== null &&
     !isList(v) &&
     !(v instanceof Temporal.Instant) &&
     !(v instanceof Temporal.PlainDate) &&
