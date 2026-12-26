@@ -69,6 +69,15 @@ function datesOf(fields: Partial<AvailabilityRule>, from: string, to: string) {
   return windows.map((w) => w.start.toPlainDate().toString());
 }
 
+/** Expands no rules over 2026-01-01 to `to`. */
+function expandTo(to: string) {
+  return expandRules({
+    from: Temporal.PlainDate.from("2026-01-01"),
+    rules: [],
+    to: Temporal.PlainDate.from(to),
+  });
+}
+
 function weekly(daysOfWeek: readonly number[], interval = 1) {
   return { daysOfWeek, frequency: "weekly", interval } as const;
 }
@@ -169,6 +178,56 @@ describe(expandRules, () => {
         "2026-05-14[u-ca=buddhist]"
       )
     ).toStrictEqual(["2026-05-11[u-ca=buddhist]", "2026-05-13[u-ca=buddhist]"]);
+  });
+
+  it("covers both ends when from and to are in different calendars", () => {
+    expect(datesOf({}, "2026-02-01", "2026-02-01[u-ca=gregory]")).toStrictEqual(
+      ["2026-02-01"]
+    );
+
+    expect(
+      datesOf({}, "2026-02-01[u-ca=buddhist]", "2026-02-02")
+    ).toStrictEqual(["2026-02-01[u-ca=buddhist]", "2026-02-02[u-ca=buddhist]"]);
+  });
+
+  it("puts both edges of a window in from's calendar, not to's", () => {
+    const [window] = unwrap(
+      expandRules({
+        from: Temporal.PlainDate.from("2026-02-01[u-ca=buddhist]"),
+        rules: [
+          {
+            recurrence: weekly([7]),
+            resourceId: "doc-1",
+            timeWindow: {
+              end: Temporal.PlainTime.from("17:00"),
+              start: Temporal.PlainTime.from("09:00"),
+            },
+            timezone: "UTC",
+          },
+        ],
+        to: Temporal.PlainDate.from("2026-02-01"),
+      })
+    );
+
+    expect(window?.start.toString()).toBe(
+      "2026-02-01T09:00:00+00:00[UTC][u-ca=buddhist]"
+    );
+    expect(window?.end.toString()).toBe(
+      "2026-02-01T17:00:00+00:00[UTC][u-ca=buddhist]"
+    );
+  });
+
+  it("checks a range in mixed calendars even with no rules", () => {
+    expect(unwrap(expandTo("2026-01-01[u-ca=gregory]"))).toStrictEqual([]);
+    expect(issuePaths(expandTo("2025-12-31[u-ca=gregory]"))).toStrictEqual([
+      ["to"],
+    ]);
+
+    // 366 days, both ends included, then 367.
+    expect(unwrap(expandTo("2027-01-01[u-ca=buddhist]"))).toStrictEqual([]);
+    expect(issuePaths(expandTo("2027-01-02[u-ca=buddhist]"))).toStrictEqual([
+      ["to"],
+    ]);
   });
 
   it("emits one window for a weekly rule that matches one day in range", () => {

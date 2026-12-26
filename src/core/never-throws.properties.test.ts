@@ -45,6 +45,10 @@ function arbStatuses() {
   return array(constantFrom("A", "B", "C"), { maxLength: 3 });
 }
 
+function arbCalendar() {
+  return constantFrom("iso8601", "gregory", "buddhist");
+}
+
 function withoutFlag(b: Booking): Omit<Booking, "isBlocking"> {
   const raw: Omit<Booking, "isBlocking"> & { isBlocking?: boolean } = { ...b };
   delete raw.isBlocking;
@@ -53,18 +57,24 @@ function withoutFlag(b: Booking): Omit<Booking, "isBlocking"> {
 }
 
 describe("no Core function throws on any params, and none mutates them", () => {
-  test.prop([arbRules(), arbAnyInstantRange()], propConfig)(
-    "expandRules",
-    (rules, range) => {
-      const params = deepFreeze({
-        from: range.start.toZonedDateTimeISO("UTC").toPlainDate(),
-        rules,
-        to: range.end.toZonedDateTimeISO("UTC").toPlainDate(),
-      });
+  test.prop(
+    [arbRules(), arbAnyInstantRange(), arbCalendar(), arbCalendar()],
+    propConfig
+  )("expandRules", (rules, range, fromCalendar, toCalendar) => {
+    const params = deepFreeze({
+      from: range.start
+        .toZonedDateTimeISO("UTC")
+        .toPlainDate()
+        .withCalendar(fromCalendar),
+      rules,
+      to: range.end
+        .toZonedDateTimeISO("UTC")
+        .toPlainDate()
+        .withCalendar(toCalendar),
+    });
 
-      expect([true, false]).toContain(expandRules(params).ok);
-    }
-  );
+    expect([true, false]).toContain(expandRules(params).ok);
+  });
 
   test.prop([arbBookings(), arbAnyInstantRange()], propConfig)(
     "detectConflicts",
