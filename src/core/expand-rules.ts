@@ -45,7 +45,7 @@ export function expandRules(
   const issues = [...checkRules(rules), ...dateIssues];
 
   if (dateIssues.length === 0) {
-    const days = from.until(to).days + 1;
+    const days = epochDay(to) - epochDay(from) + 1;
 
     if (days < 1) {
       issues.push({
