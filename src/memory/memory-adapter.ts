@@ -28,7 +28,8 @@ function isJsonObject(
   v: StoredValue | undefined
 ): v is Readonly<Record<string, Json>> {
   return (
-    v instanceof Object &&
+    typeof v === "object" &&
+    v !== null &&
     !isList(v) &&
     !(v instanceof Temporal.Instant) &&
     !(v instanceof Temporal.PlainDate) &&
@@ -84,7 +85,50 @@ function sameRecord(a: Row, b: Row): boolean {
   );
 }
 
-/** The committed state, or a unit of work's draft of it. Records are immutable and replaced, so a shallow copy is enough. */
+/**
+ * A copy of `v` sharing nothing mutable with it: lists and JSON objects are copied at every depth, immutable Temporal values reused.
+ *
+ * @returns The copy.
+ */
+function detachedValue(v: StoredValue): StoredValue {
+  if (isList(v)) {
+    // SAFETY: each element maps to one of its own kind, so a `dates` list stays one and a JSON array stays one.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the map's type loses which kind of list it was.
+    return v.map(detachedValue) as readonly Json[];
+  }
+
+  if (isJsonObject(v)) {
+    // SAFETY: as above, a JSON object's values stay JSON.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above.
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, detachedValue(x)])
+    ) as Readonly<Record<string, Json>>;
+  }
+
+  return v;
+}
+
+/**
+ * `row` with every field {@link detachedValue}.
+ *
+ * @returns The copy.
+ */
+function detachedFields(row: Row): Row {
+  return Object.fromEntries(
+    Object.entries(row).map(([k, v]) => [k, detachedValue(v)])
+  );
+}
+
+/**
+ * A record as it crosses the Adapter's boundary, in or out: a caller that mutates its own never reaches the stored one.
+ *
+ * @returns The copy.
+ */
+function detached(record: StoredRecord): StoredRecord {
+  return { ...detachedFields(record), id: record.id };
+}
+
+/** The committed state, or a unit of work's draft of it. Stored rows are never mutated, only replaced, and never shared with a caller, so a shallow copy is enough. */
 interface Store {
   readonly bookings: Map<BookingId, BookingRecord<AnySchema>>;
   /** Plugin records, by table, then id. */
@@ -203,34 +247,45 @@ function readsOf<S extends AnySchema>(
   sameResource: SameResource
 ): AdapterReads<S> & RecordReads<S> {
   return {
-    getRecord: async (table, id) =>
-      current().records.get(table)?.get(id) ?? null,
+    getRecord: async (table, id) => {
+      const stored = current().records.get(table)?.get(id);
+
+      return stored === undefined ? null : detached(stored);
+    },
     listRecords: async (table, { overlapping: range, resourceId }) => {
       const rows = recordsOn(current(), table, resourceId, sameResource);
 
       if (!timed.has(table)) {
-        return rows.toSorted(byId);
+        return rows.toSorted(byId).map(detached);
       }
 
       // SAFETY: every record of a timed table has Instant `start` and `end` (the Framework writes them).
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- StoredRecord is untyped per table.
       const ranged = rows as (StoredRecord & Ranged)[];
 
-      return range === undefined
-        ? ranged.toSorted(byStart)
-        : overlapping(ranged, { overlapping: range, resourceId }, sameResource);
+      const listed =
+        range === undefined
+          ? ranged.toSorted(byStart)
+          : overlapping(
+              ranged,
+              { overlapping: range, resourceId },
+              sameResource
+            );
+
+      return listed.map(detached);
     },
-    // SAFETY: every stored Booking was inserted through an adapter bound to this same schema.
-    getBooking: async (id) =>
+    getBooking: async (id) => {
+      const stored = current().bookings.get(id);
+
+      // SAFETY: every stored Booking was inserted through an adapter bound to this same schema. A Booking's fields are all immutable values, so a shallow copy detaches it.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the store is shared across bindings, so it holds AnySchema records.
-      (current().bookings.get(id) ?? null) as BookingRecord<S> | null,
+      return stored === undefined ? null : ({ ...stored } as BookingRecord<S>);
+    },
     // SAFETY: as in getBooking.
     listBookings: async (query) =>
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above.
-      overlapping(
-        current().bookings.values(),
-        query,
-        sameResource
+      overlapping(current().bookings.values(), query, sameResource).map(
+        (b) => ({ ...b })
       ) as BookingRecord<S>[],
   };
 }
@@ -266,7 +321,7 @@ function lockedOn<S extends AnySchema>(
       throw new Error(`memoryAdapter: ${table} ${record.id} already exists`);
     }
 
-    rows.set(record.id, record);
+    rows.set(record.id, detached(record));
   }
 
   return {
@@ -297,7 +352,7 @@ function lockedOn<S extends AnySchema>(
         return { ok: false, reason: "changed" };
       }
 
-      rows.set(expected.id, { ...stored, ...changes });
+      rows.set(expected.id, { ...stored, ...detachedFields(changes) });
 
       return { ok: true };
     },
@@ -306,7 +361,7 @@ function lockedOn<S extends AnySchema>(
         throw new Error(`memoryAdapter: Booking ${booking.id} already exists`);
       }
 
-      draft.bookings.set(booking.id, booking);
+      draft.bookings.set(booking.id, { ...booking });
 
       return { ok: true };
     },
