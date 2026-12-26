@@ -1,7 +1,14 @@
+import { setImmediate } from "node:timers/promises";
+
 import { assert, describe, expect, it } from "vitest";
 
 import { defineAdapter } from "../adapter/index.js";
-import { createScheduler, definePolicy } from "../index.js";
+import {
+  column,
+  createScheduler,
+  definePolicy,
+  defineSchema,
+} from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import {
   uuidIdResources,
@@ -69,6 +76,45 @@ function midnights(days: number) {
     timezone: "UTC",
     to: from.add({ hours: 24 * days, minutes: 2 }),
   };
+}
+
+/** No Plugins: a search reads only Bookings, once per Resource. */
+const plainSchema = defineSchema({ resource: { idType: column.text() } });
+
+const hundred = Array.from({ length: 100 }, (_, i) => `r${i}`);
+
+/** A memory Adapter that records its `listBookings` calls, and rejects the one for `failing`. */
+function instrumented(failing?: string) {
+  const inner = memoryAdapter();
+  const resourceIds: unknown[] = [];
+  const reads = { active: 0, peak: 0, resourceIds };
+
+  const adapter = defineAdapter<undefined, "records">((s) => {
+    const raw = inner(s);
+
+    return {
+      ...raw,
+      listBookings: async (q) => {
+        reads.active += 1;
+        reads.peak = Math.max(reads.peak, reads.active);
+        reads.resourceIds.push(q.resourceId);
+
+        try {
+          await setImmediate();
+
+          if (q.resourceId === failing) {
+            throw new Error("read failed");
+          }
+
+          return await raw.listBookings(q);
+        } finally {
+          reads.active -= 1;
+        }
+      },
+    };
+  });
+
+  return { adapter, inner, reads };
 }
 
 describe("findFirstSlot", () => {
@@ -498,5 +544,77 @@ describe("findFirstSlot", () => {
     expect(result.error.issues.map((i) => i.path)).toStrictEqual([
       ["duration"],
     ]);
+  });
+
+  describe("over more Resources than it searches at once", () => {
+    /** One start per Resource. */
+    const oneStart = {
+      duration: 60,
+      from: nine,
+      interval: 60,
+      resourceIds: hundred,
+      timezone: "UTC",
+      to: nine.add({ hours: 1 }),
+    };
+
+    const twoStarts = { ...oneStart, to: nine.add({ hours: 2 }) };
+
+    /** The first eight Resources booked at the first start; the rest are free. */
+    async function firstEightBooked(failing?: string) {
+      const { adapter, inner } = instrumented(failing);
+
+      const seeding = createScheduler({
+        adapter: inner,
+        policies: [],
+        schema: plainSchema,
+      });
+
+      for (const resourceId of hundred.slice(0, 8)) {
+        unwrap(
+          await seeding.book({
+            end: nine.add({ hours: 1 }),
+            resourceId,
+            start: nine,
+          })
+        );
+      }
+
+      return createScheduler({ adapter, policies: [], schema: plainSchema });
+    }
+
+    it("reads every Resource once, at most eight at a time", async () => {
+      const { adapter, reads } = instrumented();
+
+      const scheduler = createScheduler({
+        adapter,
+        policies: [],
+        schema: plainSchema,
+      });
+
+      const first = unwrap(await scheduler.findFirstSlot(oneStart));
+
+      expect(first?.resourceId).toBe("r0");
+      expect(reads.resourceIds).toHaveLength(100);
+      expect(new Set(reads.resourceIds)).toStrictEqual(new Set(hundred));
+      expect(reads.peak).toBeGreaterThan(1);
+      expect(reads.peak).toBeLessThanOrEqual(8);
+    });
+
+    it("returns a later Resource's earlier start", async () => {
+      const scheduler = await firstEightBooked();
+      const first = unwrap(await scheduler.findFirstSlot(twoStarts));
+
+      expect(first?.resourceId).toBe("r8");
+      expect(first?.start.toInstant()).toStrictEqual(nine);
+    });
+
+    it("fails with AdapterError when a later Resource's read does", async () => {
+      const scheduler = await firstEightBooked("r8");
+      const result = await scheduler.findFirstSlot(twoStarts);
+
+      assert(!result.ok, "expected an error");
+
+      expect(result.error._tag).toBe("AdapterError");
+    });
   });
 });

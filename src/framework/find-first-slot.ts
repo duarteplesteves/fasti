@@ -22,6 +22,9 @@ import type { UnparsedRelax } from "./policy-pass.js";
 import type { RelaxedNames, Violation } from "./policy.js";
 import type { ActionContext } from "./scheduler-service.js";
 
+/** Per call, so the load on a connection pool doesn't grow with the number of Resources. Not a cap on queries: each Resource's own reads still run at once. */
+const MAX_CONCURRENT_RESOURCES = 8;
+
 /** Params of `findFirstSlot`: `findSlots`' search, over several Resources. */
 export interface FindFirstSlotParams<S extends AnySchema> extends Omit<
   FindSlotsParams<S>,
@@ -143,7 +146,7 @@ export function findFirstSlot<S extends AnySchema, Tx>(
     findSlots(ctx, { ...params, resourceId })
   );
 
-  return Effect.all(runs, { concurrency: "unbounded" }).pipe(
+  return Effect.all(runs, { concurrency: MAX_CONCURRENT_RESOURCES }).pipe(
     // Each list is in start order, and toSorted is stable: a tie keeps the Resource listed first.
     Effect.map(
       (lists) =>
