@@ -1,5 +1,5 @@
 import type { Effect } from "effect";
-import { describe, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type {
   Adapter,
@@ -597,7 +597,7 @@ describe("Policy types", () => {
     }
   );
 
-  /** Never called: only the types are checked. */
+  /** A scheduler where every `book` breaks both `availability` (no rules set) and `closed`. */
   function withClosed() {
     return createScheduler({
       adapter: memoryAdapter(),
@@ -670,6 +670,73 @@ describe("Policy types", () => {
     >().toEqualTypeOf<BookError>();
   });
 
+  /** One relaxed name, but either one. */
+  type Either = readonly ["availability" | "closed"];
+
+  type EitherFails = PolicyViolation<AvailabilityViolation | Closed>;
+
+  /** Never called: the Effect form's `book` relaxing `relax`. */
+  function effectBookRelaxed(
+    service: SchedulerService<
+      typeof defaultSchema,
+      undefined,
+      readonly [typeof closed]
+    >,
+    relax: Either
+  ) {
+    return service.book({ ...base, relax });
+  }
+
+  it("keeps every Policy that a union-valued relax may leave out", () => {
+    expectTypeOf<Err<ReturnType<typeof bookRelaxed<Either>>>>().toEqualTypeOf<
+      BookError | EitherFails
+    >();
+    expectTypeOf<
+      Err<
+        ReturnType<
+          typeof bookRelaxed<readonly ["availability"] | readonly ["closed"]>
+        >
+      >
+    >().toEqualTypeOf<BookError | EitherFails>();
+    expectTypeOf<
+      Effect.Error<ReturnType<typeof effectBookRelaxed>>
+    >().toEqualTypeOf<BookError | EitherFails>();
+    expectTypeOf<
+      Ok<ReturnType<typeof bookRelaxed<Either>>>["waived"]
+    >().toEqualTypeOf<readonly (AvailabilityViolation | Closed)[]>();
+  });
+
+  it("drops only the Policy a partly uncertain relax always names", () => {
+    expectTypeOf<
+      Err<
+        ReturnType<
+          typeof bookRelaxed<
+            readonly ["availability", "availability" | "closed"]
+          >
+        >
+      >
+    >().toEqualTypeOf<BookError | PolicyViolation<Closed>>();
+  });
+
+  it.each([
+    { refused: "closed", relax: "availability" },
+    { refused: "availability", relax: "closed" },
+  ] as const)(
+    "refuses with $refused when only $relax is relaxed",
+    async ({ refused, relax }) => {
+      const result = await withClosed().book({
+        ...base,
+        end: instant.add({ hours: 1 }),
+        relax: [relax],
+      });
+
+      expect(result).toMatchObject({
+        error: { _tag: "PolicyViolation", violations: [{ policy: refused }] },
+        ok: false,
+      });
+    }
+  );
+
   /** Never called: `relax` whose entries or presence aren't known statically. */
   function looseRelax(
     names: readonly ("availability" | "closed")[],
@@ -698,7 +765,7 @@ describe("Policy types", () => {
   });
 
   /** Never called: `relax` next to `also`, and where it isn't taken. */
-  function relaxCalls() {
+  function relaxCalls(either: Either) {
     const scheduler = withClosed();
 
     return {
@@ -706,6 +773,11 @@ describe("Policy types", () => {
         ...base,
         also: (): Result<number, "no"> => ({ ok: true, value: 1 }),
         relax: ["availability"],
+      }),
+      alsoEither: scheduler.book({
+        ...base,
+        also: (): Result<number, "no"> => ({ ok: true, value: 1 }),
+        relax: either,
       }),
       // @ts-expect-error -- relax takes only names that apply to book.
       unknown: scheduler.book({ ...base, relax: ["nope"] }),
@@ -729,6 +801,9 @@ describe("Policy types", () => {
     expectTypeOf<Err<Also>>().toEqualTypeOf<
       BookError | PolicyViolation<Closed> | Vetoed<"no">
     >();
+    expectTypeOf<
+      Err<ReturnType<typeof relaxCalls>["alsoEither"]>
+    >().toEqualTypeOf<BookError | EitherFails | Vetoed<"no">>();
   });
 
   type S = typeof defaultSchema;
