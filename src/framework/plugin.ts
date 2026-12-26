@@ -751,8 +751,11 @@ export function pluginHooks<S extends AnySchema, Tx>(
           }
         : {
             applies,
+            // Suspended, so a handler that throws before returning an Effect is a defect `writeUnit` reports.
             run: (event) =>
-              erased({ ...event, records: handles(tables, reads, null) }),
+              Effect.suspend(() =>
+                erased({ ...event, records: handles(tables, reads, null) })
+              ),
             when,
           };
     });

@@ -23,7 +23,12 @@ import {
   definePolicy as definePlainPolicy,
   defineSchema,
 } from "../index.js";
-import type { AdapterError, Booking, PolicyViolation } from "../index.js";
+import type {
+  AdapterError,
+  Booking,
+  Diagnostic,
+  PolicyViolation,
+} from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import { uuidIdResources } from "../test-utils/conformance-schemas.js";
 import { Scheduler, defineHook, definePlugin, definePolicy } from "./index.js";
@@ -1093,6 +1098,81 @@ describe("after-commit self-interrupt", () => {
     assert(booked.ok, "expected the booking to succeed");
 
     expect(after).toStrictEqual([booked.value.id]);
+  });
+});
+
+describe("after-commit synchronous throw", () => {
+  it("reports a native Plugin Hook that throws before returning an Effect, runs the next Hook, and keeps the Booking", async () => {
+    const after: string[] = [];
+    const events: Diagnostic[] = [];
+    const secret = "synthetic provider data";
+
+    const throwing = definePlugin({
+      actions: {},
+      hooks: [
+        {
+          appliesTo: ["book"],
+          run: () => {
+            throw new Error(secret);
+          },
+          when: "afterCommit",
+        },
+      ],
+      name: "throwing",
+    });
+
+    const withPlugin = defineSchema({
+      booking: {},
+      plugins: [throwing],
+      resource: { idType: column.uuid() },
+    });
+
+    const fresh = memoryAdapter();
+
+    const scheduler = createScheduler({
+      adapter: fresh,
+      hooks: [
+        definePlainHook(
+          withPlugin,
+          fresh,
+          { appliesTo: ["book"], when: "afterCommit" },
+          ({ booking }) => {
+            after.push(booking.id);
+          }
+        ),
+      ],
+      onDiagnostic: (event) => {
+        events.push(event);
+      },
+      schema: withPlugin,
+    });
+
+    const booked = await scheduler.book(slot);
+
+    assert(booked.ok, "expected the booking to succeed");
+
+    const { id } = booked.value;
+
+    await expect(fresh(withPlugin).getBooking(id)).resolves.toMatchObject({
+      id,
+    });
+    expect(after).toStrictEqual([id]);
+    expect(events.filter(({ phase }) => phase === "transaction")).toMatchObject(
+      [{ outcome: "committed" }]
+    );
+    // Exact: an extra field could hold the thrown error, which JSON would hide.
+    expect(events.filter(({ phase }) => phase === "afterCommit")).toStrictEqual(
+      [
+        {
+          action: "book",
+          callbackAttempt: 1,
+          failure: "defect",
+          outcome: "failed",
+          phase: "afterCommit",
+        },
+      ]
+    );
+    expect(JSON.stringify(events)).not.toContain(secret);
   });
 });
 
