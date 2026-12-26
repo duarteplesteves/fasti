@@ -1,5 +1,30 @@
 # @fastijs/scheduler
 
+## 0.11.0
+
+### Minor Changes
+
+- 35dd8a2: `@fastijs/scheduler/prisma` now runs on the stable Prisma 8 and is no longer experimental. The `@prisma/orm-postgres` peer dependency is `^8.0.1`.
+  
+  **Breaking:** Prisma 8's release candidates are no longer supported. Follow [Prisma's upgrade guides](https://github.com/prisma/orm/releases/tag/v8.0.1), which can ask you to run `prisma db sign` once per database. `defineContract` now needs your capabilities: `defineContract({ requiredCapabilities: [...postgres18, ...postgresDriver] }, …)`. fasti's own tables don't change, so there is no migration for them.
+  
+  Fixed: a schema that kept fasti's default `status` column was refused by Prisma with `CONTRACT.CHECK_NAME_RESERVED`. The Status `CHECK` is now named `<booking>_fasti_status` on a Booking table with a `status` column, and keeps its name on any other.
+
+### Patch Changes
+
+- 4208586: Fixed: on Postgres, `availability.set` could save a rule that no longer read back. A window ending at `23:59:59.999999999` was rounded to `24:00:00`, and after that every read, search and replacement of that Resource's rules failed. A `timeWindow` edge finer than a microsecond is now refused with `InvalidParams`, on every Adapter. If you use `23:59:59.999999999` as the end of a day, change it to `23:59:59.999999`. fasti doesn't repair rules already saved: see [Rules finer than a microsecond](https://github.com/duarteplesteves/fasti/blob/main/docs/guides/databases.md#rules-finer-than-a-microsecond).
+- b11b457: `findFirstSlot` now searches at most eight Resources at a time. It used to search all of them at once, so one call over many Resources could use up the database's connection pool. It still searches every Resource, and a tie still goes to the one listed first.
+- 83bb502: Fixed: `findSlots`, `findFirstSlot` and the Core's `findFreeSlots` could go over the limit of 10,000 Grid times. The limit was checked against an estimate from the search's span, but the Grid restarts at each midnight, so a range that starts late in a day can have more. With many Resources, `findFirstSlot` could do up to twice the allowed work. Such a search is now refused with `InvalidParams`, before any read.
+- a3c2c05: Fixed: on the memory Adapter, changing a value you had passed in or read back could change the stored one, even after a veto rolled the write back. For example, editing a rule in the `previous` that `availability.set` gives `also` changed the stored rule. Values are now copied on the way in and out, as a database does.
+- 4e4f298: Fixed: `expandRules` threw a `RangeError` when `from` and `to` were in different calendars, such as an ISO start and a Gregorian end. It now counts the days between them whatever their calendars, and the windows stay in `from`'s calendar.
+- 5172a4c: Fixed: `findSlots`, `findFirstSlot` and the Core's `findFreeSlots` could offer a slot ending after year 9999, which `book` then refused. Such a search is now `InvalidParams` at `duration`, naming the start, before any read. `blocks.list` now refuses a `from` or `to` outside the years 0001–9999, as the other Actions do.
+- 2929d26: Fixed: a `relax` entry that may be one of several names (`relax: [name]`, with `name: "availability" | "notice"`) no longer drops all of those Policies from the error type. Only a Policy the call always relaxes is dropped, so `PolicyViolation` stays for the others. This changes types only, but an exhaustive error handler may now have to handle `PolicyViolation` where it was missing.
+- 3f00c2d: Fixed: on Drizzle SQLite and the memory Adapter, a `column.uuid()` Resource id in another letter case named a different Resource, so one Resource could be double-booked. UUID Resource ids now ignore letter case there too, as on Postgres. Stored ids aren't rewritten, and `text` ids stay case-sensitive.
+  
+  **Drizzle SQLite with UUID Resource ids:** generate a migration after upgrading. It replaces fasti's Resource indexes with ones that ignore case, named `<table>_resource_nocase_start_idx` and `<table>_resource_nocase_idx`. Until you apply it, lookups are correct but scan the whole table. First check for Resources whose ids differ only in case. With foreign keys on, deleting a Resource now scans the tables that reference it. See [Upgrading a database with UUID Resource ids](https://github.com/duarteplesteves/fasti/blob/main/docs/guides/databases.md#upgrading-a-database-with-uuid-resource-ids).
+  
+  The conformance suite checks this for UUID schemas, so a custom Adapter that compares UUID Resource ids exactly now fails it.
+
 ## 0.10.0
 
 ### Minor Changes
