@@ -238,6 +238,28 @@ Do this in the migration that creates the Booking table. Do it again in any late
 - If your schema's imports use `.js` specifiers, re-emit with `npx tsx migrations/app/<dir>/migration.ts`: plain `node` can't resolve them. Bun can, so `bun` works either way.
 - `prisma db update` and `db init` don't run migrations, so the databases they build have no backstop, or an old one. fasti's lock still keeps its own writes apart.
 
+## Rules finer than a microsecond
+
+fasti 0.10 and earlier let `availability.set` save `timeWindow` edges finer than a microsecond, which it now refuses. Postgres had already rounded them, and fasti doesn't repair saved rules.
+
+**On Postgres**, with Drizzle or Prisma, two kinds of rule are broken. A window that ended within half a microsecond of midnight, such as at `23:59:59.999999999`, is stored as ending at `24:00:00`, and every read, search, booking and `availability.set` for its Resource gives `AdapterError`. A window whose two edges rounded to the same time makes searches and bookings give `AdapterError`. Find both:
+
+```sql
+select * from "availabilityRule"
+where "windowEnd" = '24:00:00' or "windowStart" >= "windowEnd";
+```
+
+Use your own table and column names if you renamed them. Decide what each window should be, and fix the rows in a migration of your own. For windows that meant "until the end of the day":
+
+```sql
+update "availabilityRule" set "windowEnd" = '23:59:59.999999'
+where "windowEnd" = '24:00:00' and "windowStart" < '23:59:59.999999';
+```
+
+It skips windows with no time left in them. Rewrite or delete those too: one broken rule is enough to fail its Resource.
+
+**On SQLite**, nothing was rounded, and these rules still work. But passing one from `get` back to `set` is now `InvalidParams`. Find them with `length("windowStart") > 15 or length("windowEnd") > 15`.
+
 ## Memory
 
 For tests and prototypes: nothing is persisted.
