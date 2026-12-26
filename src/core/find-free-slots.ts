@@ -47,7 +47,7 @@ export interface FindFreeSlotsParams<
 }
 
 /** The params that say which starts a search looks at, and how long each one's slot is. */
-type GridSearch = Pick<
+export type GridSearch = Pick<
   FindFreeSlotsParams,
   "duration" | "from" | "interval" | "timezone" | "to"
 >;
@@ -241,9 +241,11 @@ function findFreeSlotsUnchecked(
 }
 
 /**
- * How many Grid times a valid search over `[from, to)` covers, for ADR 019's budget. Internal.
- * The Grid restarts each midnight, so it has whole Grid times a day, at least one. A DST day counts as 24 hours:
- * an estimate, off by at most an hour's Grid times a day.
+ * Estimates how many Grid times a valid search over `[from, to)` covers, for ADR 019's budget. Internal.
+ * The Grid restarts each midnight, so it has whole Grid times a day, at least one. A DST day counts as 24 hours.
+ * There can be more, as when a range starts late in a day, so what passes this is checked again against the real Grid.
+ *
+ * @returns The estimate: the span in days × the Grid times in a day, rounded up.
  */
 export function gridTimeCount({
   from,
@@ -255,6 +257,31 @@ export function gridTimeCount({
       Math.ceil(1440 / interval)) /
       DAY_MS
   );
+}
+
+/**
+ * Counts a valid search's Grid times, up to `max`. Internal.
+ * Walks the Grid, so only call it once `gridTimeCount` is within the limit.
+ *
+ * @returns The count, or `max` when there are at least that many.
+ */
+export function countGridStarts(
+  { from, interval, timezone, to }: Omit<GridSearch, "duration">,
+  max: number
+): number {
+  return gridStarts(from, to, interval, timezone).take(max).toArray().length;
+}
+
+/**
+ * The issue of a search over ADR 019's budget.
+ *
+ * @returns One issue at `["to"]`, saying it covers `gridTimes`.
+ */
+function overGridLimit(gridTimes: string): CheckIssue {
+  return {
+    message: `Search covers ${gridTimes} Grid times; the limit is ${MAX_GRID_TIMES.toLocaleString("en-US")}. Split it into smaller ranges.`,
+    path: ["to"],
+  };
 }
 
 /**
@@ -288,7 +315,8 @@ function checkDuration(minutes: number): CheckIssue[] {
 
 /**
  * The search params' issues: whole-minute `duration` and `interval`, an IANA `timezone`, `from < to`,
- * all within ADR 019's limits. A `duration` function is never called here: `searchCandidates` checks what it returns.
+ * all within ADR 019's limits. The Grid isn't walked and a `duration` function is never called here:
+ * `searchCandidates` checks the Grid times there really are, and what the function returns.
  * Internal; the Framework checks these before any Adapter call.
  *
  * @returns The issues, empty when the search is valid.
@@ -325,12 +353,7 @@ export function checkSearch({
     ...checkTimeZone(timezone, ["timezone"]),
     ...rangeIssues,
     ...(gridTimes > MAX_GRID_TIMES
-      ? [
-          {
-            message: `Search covers ${gridTimes.toLocaleString("en-US")} Grid times; the limit is ${MAX_GRID_TIMES.toLocaleString("en-US")}. Split it into smaller ranges.`,
-            path: ["to"],
-          },
-        ]
+      ? [overGridLimit(gridTimes.toLocaleString("en-US"))]
       : []),
   ];
 }
@@ -338,7 +361,7 @@ export function checkSearch({
 /**
  * Checks a search, then lists its Grid times, each with its duration: every one is chosen here, before any read. Internal.
  *
- * @returns The candidates, or `InvalidParams`: `checkSearch`'s issues, or one for the first start given a bad duration.
+ * @returns The candidates, or `InvalidParams`: `checkSearch`'s issues, or one for the first start past the limit or given a bad duration.
  */
 export function searchCandidates(
   search: GridSearch
@@ -350,6 +373,17 @@ export function searchCandidates(
 
   if (issues.length === 0) {
     for (const startMs of gridStarts(from, to, interval, timezone)) {
+      // `checkSearch` only estimates the count. Stop before choosing a duration past the limit.
+      if (ranges.length === MAX_GRID_TIMES) {
+        issues.push(
+          overGridLimit(
+            `at least ${(MAX_GRID_TIMES + 1).toLocaleString("en-US")}`
+          )
+        );
+
+        break;
+      }
+
       // A fixed duration is every start's.
       let minutes = longest;
 

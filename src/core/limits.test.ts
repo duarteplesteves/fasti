@@ -13,7 +13,7 @@ import {
 } from "./checks.js";
 import { expandRules } from "./expand-rules.js";
 import { findFreeSlots } from "./find-free-slots.js";
-import type { AvailabilityRule } from "./types.js";
+import type { AvailabilityRule, SlotDuration } from "./types.js";
 
 const rule: AvailabilityRule = {
   recurrence: { daysOfWeek: [1, 3], frequency: "weekly", interval: 1 },
@@ -52,6 +52,40 @@ function search(minutes: number, duration = 30) {
     rules: [],
     timezone: "UTC",
     to: from.add({ minutes }),
+  });
+}
+
+/** Counts its calls. */
+function counting() {
+  let calls = 0;
+
+  return {
+    calls: () => calls,
+    duration: () => {
+      calls += 1;
+
+      return 30;
+    },
+  };
+}
+
+function searchFrom(
+  start: string,
+  span: { hours: number; minutes?: number },
+  interval: number,
+  duration: SlotDuration,
+  timezone = "UTC"
+) {
+  return findFreeSlots({
+    bookings: [],
+    duration,
+    from: instant(start),
+    interval,
+    relax: ["availability"],
+    resourceId: "doc-1",
+    rules: [],
+    timezone,
+    to: instant(start).add(span),
   });
 }
 
@@ -175,6 +209,65 @@ describe("the limits on work (ADR 019)", () => {
 
     expect(unwrap(searchDays(days))).toHaveLength(MAX_GRID_TIMES);
     expect(issuePaths(searchDays(over))).toStrictEqual([["to"]]);
+  });
+
+  describe("the Grid's restart at midnight", () => {
+    it("refuses a search whose span fits the limit but whose Grid times don't", () => {
+      const { calls, duration } = counting();
+      // Three Grid times a day: 23:58, then 3,333 whole days of them, then midnight.
+      const span = { hours: 24 * 3333, minutes: 3 };
+
+      for (const minutes of [30, duration]) {
+        expect(
+          searchFrom("2030-06-03T23:58:00Z", span, 719, minutes)
+        ).toStrictEqual({
+          error: {
+            _tag: "InvalidParams",
+            issues: [
+              {
+                message:
+                  "Search covers at least 10,001 Grid times; the limit is 10,000. Split it into smaller ranges.",
+                path: ["to"],
+              },
+            ],
+          },
+          ok: false,
+        });
+      }
+
+      expect(calls()).toBeLessThanOrEqual(MAX_GRID_TIMES);
+    });
+
+    it("lists the Grid times on both sides of midnight, choosing each duration once", () => {
+      const { calls, duration } = counting();
+
+      const slots = unwrap(
+        searchFrom(
+          "2030-06-03T23:59:00Z",
+          { hours: 0, minutes: 2 },
+          1439,
+          duration
+        )
+      );
+
+      expect(slots.map((s) => s.start.toInstant().toString())).toStrictEqual([
+        "2030-06-03T23:59:00Z",
+        "2030-06-04T00:00:00Z",
+      ]);
+      expect(calls()).toBe(2);
+    });
+
+    it.each([
+      ["a spring-forward day of 23 hours", "2030-03-31T00:00:00Z", 23, 23],
+      ["a fall-back day of 25 hours", "2030-10-26T23:00:00Z", 25, 24],
+    ])("chooses one duration per Grid time on %s", (_name, start, hours, n) => {
+      const { calls, duration } = counting();
+
+      expect(
+        unwrap(searchFrom(start, { hours }, 60, duration, "Europe/Lisbon"))
+      ).toHaveLength(n);
+      expect(calls()).toBe(n);
+    });
   });
 
   it(`takes a duration of ${MAX_DURATION_MINUTES} minutes, and refuses longer or unsafe ones`, () => {

@@ -288,6 +288,8 @@ Work is bounded, and going over is `InvalidParams`, never a truncated list ([ADR
 | `duration`                 | 31 days                                                       |
 | `availability.set`         | 100 rules, each with at most 1,000 exceptions                 |
 
+The span × Grid times a day is an estimate, with a DST day counted as 24 hours. A search is refused when the estimate is over the limit, and also when the Grid times it really has are. There can be slightly more than estimated, mostly because the Grid restarts at each midnight: 23:59–00:01 with an `interval` of 1,439 has two, 23:59 and 00:00.
+
 Page a longer search: the slots of `[a, b)` and `[b, c)` together are those of `[a, c)`.
 
 Instants are floored to the millisecond.
