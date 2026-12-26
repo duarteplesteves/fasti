@@ -59,6 +59,18 @@ const refusing = defineAdapter<undefined, "records">(() => ({
   withResourceLock: refuse,
 }));
 
+/** 23:59 and 00:00 UTC every day, from 23:59: `2 × days + 2` Grid times, one more than the span's estimate. */
+function midnights(days: number) {
+  const from = Temporal.Instant.from("2030-06-03T23:59:00Z");
+
+  return {
+    from,
+    interval: 1439,
+    timezone: "UTC",
+    to: from.add({ hours: 24 * days, minutes: 2 }),
+  };
+}
+
 describe("findFirstSlot", () => {
   it("returns the earliest start across Resources", async () => {
     const scheduler = createScheduler({
@@ -245,6 +257,134 @@ describe("findFirstSlot", () => {
     const atLimitResult = await atLimit.findFirstSlot(search);
 
     expect(atLimitResult.ok).toBeTruthy();
+  });
+
+  describe("a Grid with more times than its span suggests", () => {
+    it("refuses it over the summed budget, before any duration or Adapter call", async () => {
+      const scheduler = createScheduler({
+        adapter: refusing,
+        policies: [],
+        schema,
+      });
+
+      let calls = 0;
+
+      function counting() {
+        calls += 1;
+
+        return 30;
+      }
+
+      for (const duration of [30, counting]) {
+        const over = await scheduler.findFirstSlot({
+          ...midnights(1666),
+          duration,
+          resourceIds: [a, b, a],
+        });
+
+        assert(!over.ok, "expected an error");
+        assert(over.error._tag === "InvalidParams", "expected InvalidParams");
+
+        expect(over.error.issues).toStrictEqual([
+          {
+            message:
+              "Search covers 3 Resources × at least 3,334 Grid times = at least 10,002; the limit is 10,000. Split it into smaller ranges or fewer Resources.",
+            path: ["resourceIds"],
+          },
+        ]);
+      }
+
+      expect(calls).toBe(0);
+    });
+
+    it("refuses it on one Resource as findSlots does, before any Adapter call", async () => {
+      const scheduler = createScheduler({
+        adapter: refusing,
+        policies: [],
+        schema,
+      });
+
+      const over = await scheduler.findFirstSlot({
+        duration: 30,
+        // Three Grid times a day: 23:58, then 3,333 whole days of them, then midnight.
+        from: Temporal.Instant.from("2030-06-03T23:58:00Z"),
+        interval: 719,
+        resourceIds: [a],
+        timezone: "UTC",
+        to: Temporal.Instant.from("2030-06-03T23:58:00Z").add({
+          hours: 24 * 3333,
+          minutes: 3,
+        }),
+      });
+
+      assert(!over.ok, "expected an error");
+      assert(over.error._tag === "InvalidParams", "expected InvalidParams");
+
+      expect(over.error.issues.map((i) => i.path)).toStrictEqual([["to"]]);
+    });
+
+    it("searches it at exactly the limit, choosing each duration once per Resource", async () => {
+      const scheduler = createScheduler({
+        adapter: await seeded(),
+        policies: [],
+        schema,
+      });
+
+      let calls = 0;
+
+      const result = await scheduler.findFirstSlot({
+        ...midnights(2499),
+        duration: () => {
+          calls += 1;
+
+          return 30;
+        },
+        resourceIds: [a, b],
+      });
+
+      // Both Resources are closed at midnight.
+      expect(result).toStrictEqual({ ok: true, value: null });
+      expect(calls).toBe(10_000);
+    });
+  });
+
+  it("counts a search with no Grid times as one per Resource", async () => {
+    const scheduler = createScheduler({
+      adapter: refusing,
+      policies: [],
+      schema,
+    });
+
+    const result = await scheduler.findFirstSlot({
+      ...day,
+      from: nine.add({ minutes: 1 }),
+      resourceIds: Array.from({ length: 10_001 }, () => a),
+      to: nine.add({ minutes: 2 }),
+    });
+
+    assert(!result.ok, "expected an error");
+    assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+
+    expect(result.error.issues.map((i) => i.path)).toStrictEqual([
+      ["resourceIds"],
+    ]);
+  });
+
+  it("reports an invalid timezone alone, without walking the Grid", async () => {
+    const scheduler = createScheduler({
+      adapter: refusing,
+      policies: [],
+      schema,
+    });
+
+    const result = await scheduler.findFirstSlot({ ...day, timezone: "Nope" });
+
+    assert(!result.ok, "expected an error");
+    assert(result.error._tag === "InvalidParams", "expected InvalidParams");
+
+    expect(result.error.issues.map((i) => i.path)).toStrictEqual([
+      ["timezone"],
+    ]);
   });
 
   it("reports a bad relax together with the search's issues, before any Adapter call", async () => {

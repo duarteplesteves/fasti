@@ -2,7 +2,13 @@ import { Effect } from "effect";
 
 import type { ResourceIdOf } from "../adapter/records.js";
 import { MAX_GRID_TIMES } from "../core/checks.js";
-import { checkSearch, gridTimeCount } from "../core/find-free-slots.js";
+import type { CheckIssue } from "../core/checks.js";
+import {
+  checkSearch,
+  countGridStarts,
+  gridTimeCount,
+} from "../core/find-free-slots.js";
+import type { GridSearch } from "../core/find-free-slots.js";
 import { checked } from "../core/result.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
@@ -58,6 +64,41 @@ export interface FindFirstSlotAction<
 }
 
 /**
+ * ADR 019's budget over all Resources, for a search `checkSearch` passed: first by its span, then by the Grid times there really are.
+ *
+ * @returns One issue at `["resourceIds"]` when it's over, else none.
+ */
+function checkSharedBudget(
+  resources: number,
+  search: Omit<GridSearch, "duration">
+): CheckIssue[] {
+  function over(perResource: number, bound: "" | "at least "): CheckIssue[] {
+    const gridTimes = resources * perResource;
+
+    return gridTimes > MAX_GRID_TIMES
+      ? [
+          {
+            message: `Search covers ${resources.toLocaleString("en-US")} Resources × ${bound}${perResource.toLocaleString("en-US")} Grid times = ${bound}${gridTimes.toLocaleString("en-US")}; the limit is ${MAX_GRID_TIMES.toLocaleString("en-US")}. Split it into smaller ranges or fewer Resources.`,
+            path: ["resourceIds"],
+          },
+        ]
+      : [];
+  }
+
+  const estimated = over(gridTimeCount(search), "");
+
+  // One Resource shares nothing: `findSlots` checks its Grid as it walks it.
+  if (estimated.length > 0 || resources === 1) {
+    return estimated;
+  }
+
+  // The fewest Grid times each that go over.
+  const tooMany = Math.floor(MAX_GRID_TIMES / resources) + 1;
+
+  return over(countGridStarts(search, tooMany), "at least ");
+}
+
+/**
  * The earliest free slot across Resources: `findSlots` on each, the soonest start wins, a tie to the Resource listed first.
  * The ADR 019 budget is summed across Resources. A `duration` function runs for each Resource, before that Resource's reads. Unlocked reads, no Hooks.
  *
@@ -82,23 +123,13 @@ export function findFirstSlot<S extends AnySchema, Tx>(
   const relaxed = parseRelax(applicable(ctx, target), target, params);
   const searchIssues = checkSearch({ ...search, from, to });
 
-  const perResource =
-    searchIssues.length === 0 ? gridTimeCount({ ...search, from, to }) : 0;
-
-  const gridTimes = resourceIds.length * perResource;
-
-  // Every issue, the summed budget's too, before any Adapter call (Invariant 5); each findSlots then rechecks its own, and what a `duration` function returns.
+  // Every issue, the summed budget's too, before any Adapter call (Invariant 5); each findSlots then rechecks its own, as it walks the Grid, and what a `duration` function returns.
   const valid = checked(
     [
       ...searchIssues,
       ...(relaxed.ok ? [] : relaxed.error.issues),
-      ...(gridTimes > MAX_GRID_TIMES
-        ? [
-            {
-              message: `Search covers ${resourceIds.length.toLocaleString("en-US")} Resources × ${perResource.toLocaleString("en-US")} Grid times = ${gridTimes.toLocaleString("en-US")}; the limit is ${MAX_GRID_TIMES.toLocaleString("en-US")}. Split it into smaller ranges or fewer Resources.`,
-              path: ["resourceIds"],
-            },
-          ]
+      ...(searchIssues.length === 0
+        ? checkSharedBudget(resourceIds.length, { ...search, from, to })
         : []),
     ],
     () => null

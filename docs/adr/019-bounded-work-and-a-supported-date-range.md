@@ -62,3 +62,10 @@ Rejected:
 
 - **A declared maximum, `{ max, at }`.** It repeats what the function already says, and a value over it would surface only after the reads.
 - **A list of time steps instead of a function.** Lengths that depend on the weekday or the time of day are awkward to write in it.
+
+## Amendment (2026-12-26): the Grid times there really are count too
+
+The count by the day is an estimate, and the Grid can have slightly more: with an `interval` of 1,439, 23:59–00:01 is estimated at one Grid time and has two. Across many Resources that could double the work (fasti#296).
+
+- **The estimate still refuses first**, so a huge range is never walked. A search it passes is refused too when its real Grid times, summed across Resources, go over 10,000.
+- **Counting stops at the first Grid time over the limit**, so the message says "at least". No `duration` is chosen past the limit, and `findFirstSlot` counts one shared Grid before it chooses any for several Resources.

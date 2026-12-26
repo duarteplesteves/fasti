@@ -2,7 +2,7 @@ import { checkRecurrence } from "./recurrence.js";
 import type { Issue } from "./result.js";
 import type { AvailabilityRule, Booking } from "./types.js";
 
-/** At most this many Grid times per search: span in minutes ÷ `interval` (ADR 019). */
+/** At most this many Grid times per search: both its span in days × the Grid times in a day, and the ones it really has (ADR 019). */
 export const MAX_GRID_TIMES = 10_000;
 
 /** The longest `duration` a search takes, in minutes: 31 days (ADR 019). */
