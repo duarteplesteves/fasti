@@ -7,17 +7,46 @@ import type { AnySchema } from "../schema/define-schema.js";
 import type { StatusCodec } from "../schema/status-codec.js";
 import { prismaTables } from "./tables.js";
 
-/** A value as the contract's codecs read and write it: Instants stay `Temporal.Instant` (`DateTime(as: temporal)`). */
-export type PrismaValue = ColumnValue;
+/** A value as the contract's codecs read and write it: an Instant is a `Date` on a column with Prisma's `Date` codec. */
+export type PrismaValue = ColumnValue | Date;
 
 /** A row of a fasti table, keyed by physical column name, as the SQL builder reads and writes it. */
 export type PrismaRow = Readonly<Record<string, PrismaValue>>;
+
+/** A column of the client's contract. */
+interface ContractColumn {
+  readonly codecId: string;
+  readonly typeParams?: { readonly precision?: unknown };
+}
+
+/** A table of the client's contract, its columns by physical name. */
+interface ContractTable {
+  readonly columns: Readonly<Partial<Record<string, ContractColumn>>>;
+}
+
+/** A Postgres schema of the client's contract, its tables by physical name. */
+interface ContractNamespace {
+  readonly entries: {
+    readonly table?: Readonly<Partial<Record<string, ContractTable>>>;
+  };
+}
+
+/** What fasti reads of a Prisma client: the storage its contract declares. */
+export interface ContractSource {
+  readonly contract: {
+    readonly storage: {
+      readonly namespaces: Readonly<Partial<Record<string, ContractNamespace>>>;
+    };
+  };
+}
 
 /** A column of a fasti table. */
 interface PhysicalColumn {
   /** The physical column name. */
   readonly name: string;
   readonly kind: ColumnKind;
+  /** The column in the contract; `undefined` when the contract lacks it. */
+  readonly declared: ContractColumn | undefined;
 }
 
 /** A fasti table, as the Adapter addresses it. */
@@ -32,12 +61,17 @@ export interface PhysicalTable {
 
 /**
  * The fasti tables of `schema`, by logical name: `booking`, and each Plugin table.
+ * A table or column the contract lacks fails when it's used, not here.
  *
  * @returns The tables.
  */
 export function physicalTables(
-  schema: AnySchema
+  schema: AnySchema,
+  { contract }: ContractSource
 ): ReadonlyMap<string, PhysicalTable> {
+  // The namespace the Adapter's queries address, `sql.public`.
+  const declared = contract.storage.namespaces["public"]?.entries.table;
+
   return new Map(
     prismaTables(schema).map(({ columns, id, index, key, table }) => [
       key,
@@ -46,7 +80,14 @@ export function physicalTables(
           [
             { column: id.column, field: "id", kind: "uuid" } as const,
             ...columns,
-          ].map(({ column, field, kind }) => [field, { kind, name: column }])
+          ].map(({ column, field, kind }) => [
+            field,
+            {
+              declared: declared?.[table]?.columns[column],
+              kind,
+              name: column,
+            },
+          ])
         ),
         name: table,
         timed: index.fields.includes("start"),
@@ -80,6 +121,77 @@ export function physical(t: PhysicalTable, key: string): string {
 }
 
 /**
+ * Whether Prisma reads and writes instant column `c` of `t` as a `Date`.
+ *
+ * @returns `true` for a `Date`, `false` for a `Temporal.Instant`; throws, naming the column, on any other codec.
+ */
+function usesDate(t: PhysicalTable, c: PhysicalColumn): boolean {
+  const codecId = c.declared?.codecId;
+  const precision = c.declared?.typeParams?.precision;
+
+  // A Date drops a finer column's microseconds, so compare-and-set would never match a row that has them.
+  if (codecId === "pg/timestamptz-date@1" && precision === 3) {
+    return true;
+  }
+
+  // `timestamp` is unsupported storage (it can't have the backstop), but Actions work on its Instants.
+  if (
+    codecId === "pg/timestamptz-temporal@1" ||
+    codecId === "pg/timestamp-instant@1"
+  ) {
+    return false;
+  }
+
+  const found =
+    codecId === "pg/timestamptz-date@1"
+      ? `${codecId} with ${precision === undefined ? "no precision" : `precision ${JSON.stringify(precision)}`}`
+      : (codecId ?? "missing");
+
+  throw new Error(
+    `prismaAdapter: column "${c.name}" of table "${t.name}" is ${found} in the contract; fasti stores instants as timestamptz(3), so declare it DateTime or DateTime(as: temporal, precision: 3)`
+  );
+}
+
+/**
+ * The value of logical column `key` as its codec takes it, to write or to compare with.
+ *
+ * @returns The value: an Instant is a `Date` where Prisma uses one.
+ */
+export function encodeColumn(
+  t: PhysicalTable,
+  key: string,
+  value: StoredValue
+): PrismaValue {
+  const encoded = encodeValue(value);
+
+  return encoded instanceof Temporal.Instant && usesDate(t, columnOf(t, key))
+    ? new Date(encoded.epochMilliseconds)
+    : encoded;
+}
+
+/**
+ * The record value of what Prisma read from column `c`: {@link encodeColumn}'s inverse.
+ *
+ * @returns The record value.
+ */
+function decodeColumn(
+  t: PhysicalTable,
+  c: PhysicalColumn,
+  value: PrismaValue
+): StoredValue {
+  // Asks the codec, not the value: an unsupported one gives a string or a zoneless Date, which must not reach a record.
+  if (c.kind === "instant" && value !== null && usesDate(t, c)) {
+    // SAFETY: the column has Prisma's Date codec.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- decoding a database row.
+    return Temporal.Instant.fromEpochMilliseconds((value as Date).getTime());
+  }
+
+  // SAFETY: only an instant column's codec gives a Date, and those are handled above.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- decoding a database row.
+  return decodeValue(c.kind, value as ColumnValue);
+}
+
+/**
  * Record → row, column by column, logical keys to physical names.
  * Keys left `undefined` (an update's changes leave them out) are dropped, giving a partial row.
  *
@@ -92,7 +204,7 @@ export function encodeStored(
   return Object.fromEntries(
     Object.entries(record)
       .filter((entry): entry is [string, StoredValue] => entry[1] !== undefined)
-      .map(([key, value]) => [physical(t, key), encodeValue(value)])
+      .map(([key, value]) => [physical(t, key), encodeColumn(t, key, value)])
   );
 }
 
@@ -106,9 +218,9 @@ export function decodeStored(t: PhysicalTable, row: PrismaRow): StoredRecord {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- decoding a database row.
   return Object.fromEntries(
     Object.keys(t.columns).map((key) => {
-      const { kind, name } = columnOf(t, key);
+      const c = columnOf(t, key);
 
-      return [key, decodeValue(kind, row[name] ?? null)];
+      return [key, decodeColumn(t, c, row[c.name] ?? null)];
     })
   ) as StoredRecord;
 }

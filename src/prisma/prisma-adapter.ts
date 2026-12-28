@@ -18,6 +18,7 @@ import {
   decodeBooking,
   decodeStored,
   encodeBooking,
+  encodeColumn,
   encodeStored,
   physical,
   physicalTables,
@@ -178,8 +179,8 @@ async function overlapping<S extends AnySchema>(
     .where((f, fns) =>
       fns.and(
         fns.eq(ref(f, physical(t, "resourceId")), resourceId),
-        fns.lt(ref(f, physical(t, "start")), to),
-        fns.gt(ref(f, physical(t, "end")), from)
+        fns.lt(ref(f, physical(t, "start")), encodeColumn(t, "start", to)),
+        fns.gt(ref(f, physical(t, "end")), encodeColumn(t, "end", from))
       )
     )
     .orderBy(physical(t, "start"), { direction: "asc" })
@@ -389,7 +390,8 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
       const codec = statusCodec(schema);
       const noOverlap = noOverlapConstraint(schema);
       const uuidIds = schema.resource.idType.kind === "uuid";
-      const tables = physicalTables(schema);
+      // From `db`: a transaction has no `contract`.
+      const tables = physicalTables(schema, db);
 
       /**
        * The table with this logical name.

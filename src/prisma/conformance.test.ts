@@ -80,9 +80,9 @@ const contract = defineContract({ requiredCapabilities }, (helpers) => {
   };
 });
 
-/** `contract` again, compiled from `.prisma` files: the four schemas through `prismaSchema`, beside the developer's own models. */
-async function pslSource(): Promise<typeof contract> {
-  const psl = await pslContract({
+/** `contract` again as `.prisma` files: the four schemas through `prismaSchema`, beside the developer's own models. */
+function pslFiles() {
+  return {
     "app.prisma": [
       "// use prisma-8",
       'model TestStaff {\n  id Int4 @id\n  @@map("test_staff")\n}',
@@ -98,7 +98,12 @@ async function pslSource(): Promise<typeof contract> {
     "records.prisma": renderPrismaSchema(recordsSchema, {}, "R"),
     "text.prisma": renderPrismaSchema(textIdSchema, {}, "T"),
     "uuid.prisma": renderPrismaSchema(uuidIdSchema, {}, "U"),
-  });
+  };
+}
+
+/** The contract compiled from {@link pslFiles}. */
+async function pslSource(): Promise<typeof contract> {
+  const psl = await pslContract(pslFiles());
 
   expect(psl.storage.storageHash).toBe(contract.storage.storageHash);
 
@@ -106,8 +111,44 @@ async function pslSource(): Promise<typeof contract> {
   return psl as typeof contract;
 }
 
-/** The two contract sources the suite runs on. */
-const sources = [{ name: "TypeScript" }, { name: ".prisma" }] as const;
+/** {@link pslSource} with instants Prisma reads as `Date`: every one, or every other one of each file, so one row mixes both. */
+async function dateSource(
+  which: "all" | "alternate"
+): Promise<typeof contract> {
+  const files = Object.entries(pslFiles()).map(([name, text]) => {
+    let seen = 0;
+
+    const dated = text.replaceAll(
+      "DateTime(as: temporal, precision: 3)",
+      (temporal) => {
+        seen += 1;
+
+        return which === "alternate" && seen % 2 === 0 ? temporal : "DateTime";
+      }
+    );
+
+    return [name, dated] as const;
+  });
+
+  const psl = await pslContract(Object.fromEntries(files));
+
+  // SAFETY: `contract` but for the instants' codecs, which only the Adapter meets: the tests that write rows themselves run on Temporal sources.
+  return psl as typeof contract;
+}
+
+/** The contract sources the suite runs on. */
+const sources = [
+  { load: async () => await Promise.resolve(contract), name: "TypeScript" },
+  { load: pslSource, name: ".prisma" },
+  { load: async () => await dateSource("all"), name: "Date" },
+  {
+    load: async () => await dateSource("alternate"),
+    name: "mixed Date and Temporal",
+  },
+] as const;
+
+/** The name of a contract source. */
+type SourceName = (typeof sources)[number]["name"];
 
 let database: Awaited<ReturnType<typeof prismaTestDatabase<typeof contract>>>;
 
@@ -344,7 +385,7 @@ function suite<S extends AnySchema>(
 }
 
 /** The Prisma Adapter's own tests, on the database the spike's contract built. */
-function adapterTests(): void {
+function adapterTests(source: SourceName): void {
   describe(prismaAdapter, () => {
     suite(textIdSchema, textIdResources);
     suite(uuidIdSchema, uuidIdResources);
@@ -498,33 +539,37 @@ function adapterTests(): void {
       }
     );
 
-    it("an overlap the backstop refuses names fasti's constraint on Prisma's error", async () => {
-      await truncate(textIdSchema);
-      await applyBackstop(textIdSchema);
+    // Its rows hold Temporal instants, past the Adapter.
+    it.runIf(source === "TypeScript" || source === ".prisma")(
+      "an overlap the backstop refuses names fasti's constraint on Prisma's error",
+      async () => {
+        await truncate(textIdSchema);
+        await applyBackstop(textIdSchema);
 
-      try {
-        // Open Question 4: Prisma's SqlQueryError carries `constraint`, so only fasti's counts as a conflict.
-        await expect(
-          database.db.transaction(async (tx) => {
-            await tx.execute(
-              booking(tx)
-                .insert([row(randomUUID(), "T_CONFIRMED")])
-                .build()
-            );
-            await tx.execute(
-              booking(tx)
-                .insert([row(randomUUID(), "T_CONFIRMED")])
-                .build()
-            );
-          })
-        ).rejects.toMatchObject({
-          constraint: noOverlapConstraint(textIdSchema),
-          sqlState: "23P01",
-        });
-      } finally {
-        await dropBackstop(textIdSchema);
+        try {
+          // Open Question 4: Prisma's SqlQueryError carries `constraint`, so only fasti's counts as a conflict.
+          await expect(
+            database.db.transaction(async (tx) => {
+              await tx.execute(
+                booking(tx)
+                  .insert([row(randomUUID(), "T_CONFIRMED")])
+                  .build()
+              );
+              await tx.execute(
+                booking(tx)
+                  .insert([row(randomUUID(), "T_CONFIRMED")])
+                  .build()
+              );
+            })
+          ).rejects.toMatchObject({
+            constraint: noOverlapConstraint(textIdSchema),
+            sqlState: "23P01",
+          });
+        } finally {
+          await dropBackstop(textIdSchema);
+        }
       }
-    });
+    );
 
     describe("availability window edges", () => {
       const [resourceId] = uuidIdResources;
@@ -873,13 +918,10 @@ function adapterTests(): void {
 
 describe.skipIf(url === undefined).each(sources)(
   "Prisma on Postgres ($name contract)",
-  ({ name }) => {
+  ({ load, name }) => {
     beforeAll(async () => {
       // SAFETY: skipIf leaves this block unrun when url is undefined.
-      database = await prismaTestDatabase(
-        url ?? "",
-        name === ".prisma" ? await pslSource() : contract
-      );
+      database = await prismaTestDatabase(url ?? "", await load());
       await database.pool.query(
         `insert into test_staff (id) values ${integerIdResources.map((id) => `(${id})`).join(", ")}`
       );
@@ -1027,6 +1069,6 @@ describe.skipIf(url === undefined).each(sources)(
       }
     );
 
-    adapterTests();
+    adapterTests(name);
   }
 );

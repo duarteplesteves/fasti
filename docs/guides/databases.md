@@ -257,11 +257,11 @@ model Appointment {
 }
 ```
 
-`omit` takes logical names: `"booking"`, or a Plugin table's name such as `"block"`, not `"time_off"`. It only leaves the model out of the file. fasti still reads and writes the table, so your model must have every column fasti expects, with the same types. fasti finds tables and columns by their names in the database, so your model and field names are up to you.
+`omit` takes logical names: `"booking"`, or a Plugin table's name such as `"block"`, not `"time_off"`. It only leaves the model out of the file. fasti still reads and writes the table, so your model must have every column fasti expects, with the same types; an instant column can also be [read as `Date`](#instants-date-or-temporal). fasti finds tables and columns by their names in the database, so your model and field names are up to you.
 
 **To take over a generated model**, move it from `fasti.prisma` to a file of your own, rename it, and add its table to `omit`. Until you change more than the model's name, there is nothing to migrate. Then extend it.
 
-**To use a table you already have**, map its names in [`names`](./schema.md), and bring its columns to the types fasti generates. Review the plan from `prisma migration plan` before you apply it: it must not drop or recreate a table that has data, or remove constraints you need.
+**To use a table you already have**, map its names in [`names`](./schema.md), and bring its columns to the types fasti generates, or to `DateTime` for [an instant your app reads as `Date`](#instants-date-or-temporal). If they are `timestamp` now, check which timezone the data is in first. Review the plan from `prisma migration plan` before you apply it: it must not drop or recreate a table that has data, or remove constraints you need.
 
 **In either case, check the Booking backstop**, even if Prisma plans no migration. Compare the table's Postgres `EXCLUDE` constraint with `backstopSql(schema)` from `@fastijs/scheduler/prisma`: it must reject overlapping `[start, end)` ranges for the same Resource, using the mapped columns and only the stored values of blocking Statuses. If it's missing or out of date, [add or replace it in the migration](#the-backstop-on-prisma). If Prisma plans none, review and apply the SQL change separately.
 
@@ -273,6 +273,23 @@ The model is then yours to maintain:
 - **Your own exclusion constraints.** `backstopStep` drops every exclusion constraint on the Booking table whose name ends in `_no_overlap`, yours included. Rename one you want to keep.
 
 If you keep your own model of every table, you can stop calling `prismaSchema`. Remove the old `fasti.prisma` from the contract glob or rewrite it once with every table in `omit` so only the header remains. Otherwise Prisma still reads the old models and rejects the duplicate tables.
+
+#### Instants: `Date` or Temporal
+
+fasti stores every instant as `timestamptz(3)`: `start`, `end`, and each `column.instant()` of yours or a Plugin's. In your own model, Prisma can read such a column as `Date` or as `Temporal.Instant`. fasti looks up each column's type in your contract and converts, so both can be in one contract, one table or one row. fasti's own API takes and returns `Temporal.Instant` either way, and your own queries, on `tx` too, get the type you declared.
+
+| In your `.prisma` model                | Postgres type    | Your queries read  | With fasti                                                           |
+| -------------------------------------- | ---------------- | ------------------ | -------------------------------------------------------------------- |
+| `DateTime`                             | `timestamptz(3)` | `Date`             | Works                                                                |
+| `DateTime(as: temporal, precision: 3)` | `timestamptz(3)` | `Temporal.Instant` | Works; what fasti generates                                          |
+| `DateTime(storage: timestamp)`         | `timestamp(3)`   | `Date`             | Not supported: `AdapterError`, and the backstop can't be created     |
+| `TimestampInstant(3)`                  | `timestamp(3)`   | `Temporal.Instant` | Not supported: Actions run, but the backstop can't be created        |
+
+Any other type, such as `DateTime(as: string)` or `DateTime(precision: 6)`, gives an `AdapterError` whose `cause` names the table, the column and the fix. A `Date` has no microseconds, so fasti couldn't recognize a row that has them when it updates it.
+
+**`DateTime` and `DateTime(storage: timestamp)` both read as `Date`, but store different things.** `timestamptz` is a point in time. `timestamp` is a date and a time with no timezone, so the same value means different instants depending on who reads it, and Postgres refuses it in the backstop.
+
+**Before you migrate a `timestamp` column to `timestamptz`**, find out which timezone its values are in, from every writer: your app, jobs, imports and manual SQL. Without a `USING` clause, Postgres converts them in the migration session's timezone, which can move every Booking. State it in the migration, for example `ALTER COLUMN starts_at TYPE timestamptz(3) USING starts_at AT TIME ZONE 'UTC'`. fasti can't work this out for you.
 
 ### On either contract
 
