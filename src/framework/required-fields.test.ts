@@ -10,7 +10,7 @@ import {
   defineSchema,
   notice,
 } from "../index.js";
-import type { AnyPlainPolicyOf, InvalidParams } from "../index.js";
+import type { InvalidParams } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import { refuse } from "../test-utils/refuse.js";
 import { unwrap } from "../test-utils/results.js";
@@ -166,56 +166,6 @@ function untyped(value: unknown): never {
   return value as never;
 }
 
-/** Never called: Policies defined inline infer as well, with and without requiresFields. */
-function inline() {
-  const none = createScheduler({
-    adapter: memoryAdapter(),
-    policies: [
-      definePolicy(schema, { appliesTo: ["book"], name: "p" }, () => null),
-    ],
-    schema,
-  });
-
-  const one = createScheduler({
-    adapter: memoryAdapter(),
-    policies: [
-      definePolicy(
-        schema,
-        { appliesTo: ["book"], name: "p", requiresFields: ["notes"] },
-        ({ fields }) => fields.notes
-      ),
-    ],
-    schema,
-  });
-
-  return [
-    none.findSlots(search),
-    // @ts-expect-error -- no Policy needs any field.
-    none.findSlots({ ...search, fields: { notes: null } }),
-    one.findSlots({ ...search, fields: { notes: null } }),
-    // @ts-expect-error -- a nullable field must be given, as null.
-    one.findSlots({ ...search, fields: {} }),
-    // @ts-expect-error -- undefined isn't null.
-    one.findSlots({ ...search, fields: { notes: undefined } }),
-  ];
-}
-
-/** Never called: Policies whose types were widened let every field through, unrequired. */
-function widened(policies: readonly AnyPlainPolicyOf<typeof schema>[]) {
-  const scheduler = createScheduler({
-    adapter: memoryAdapter(),
-    policies,
-    schema,
-  });
-
-  return [
-    scheduler.findSlots(search),
-    scheduler.findSlots({ ...search, fields: { customerId: "A" } }),
-    // @ts-expect-error -- not a Developer Field.
-    scheduler.findSlots({ ...search, fields: { nope: "A" } }),
-  ];
-}
-
 describe("a search's `fields` types", () => {
   const { policy } = customerLimit();
 
@@ -282,8 +232,6 @@ describe("a search's `fields` types", () => {
 
   it("require the union over book's Policies, and a patch of reschedule's with excludeBookingId", () => {
     expectTypeOf(calls).toBeFunction();
-    expectTypeOf(inline).toBeFunction();
-    expectTypeOf(widened).toBeFunction();
   });
 });
 
@@ -361,7 +309,7 @@ describe("invalid fields from an untyped caller", () => {
     }
   });
 
-  it("reports them with the search's other issues, and keeps no Resources as null", async () => {
+  it("reports them with the search's other issues, even with no Resources", async () => {
     await expect(
       paths(
         scheduler.findSlots(
@@ -375,7 +323,17 @@ describe("invalid fields from an untyped caller", () => {
       ["fields", "serviceId"],
     ]);
     await expect(
-      scheduler.findFirstSlot(untyped({ ...search, resourceIds: [] }))
+      paths(scheduler.findFirstSlot(untyped({ ...search, resourceIds: [] })))
+    ).resolves.toStrictEqual([
+      ["fields", "customerId"],
+      ["fields", "serviceId"],
+    ]);
+    await expect(
+      scheduler.findFirstSlot({
+        ...search,
+        resourceIds: [],
+        fields: { customerId: "B", serviceId: "cut" },
+      })
     ).resolves.toStrictEqual({ ok: true, value: null });
   });
 
@@ -579,14 +537,21 @@ describe("what each Policy sees", () => {
     // One load and ten checks, all on the same projection.
     expect(new Set(seen).size).toBe(1);
 
+    let reads = 0;
+
     unwrap(
       await scheduler.findFirstSlot({
         ...search,
-        fields,
+        get fields() {
+          reads += 1;
+
+          return fields;
+        },
         resourceIds: ["staff-a", "staff-b"],
       })
     );
 
+    expect(reads).toBe(1);
     expect(loads).toBe(3);
   });
 });

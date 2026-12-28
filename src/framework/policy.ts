@@ -102,6 +102,12 @@ export type CandidateFor<
 export type BookingFieldName<S extends AnySchema> =
   keyof S["booking"]["fields"] & string;
 
+/** The proposed values for a Policy's selected Booking Developer Fields. */
+export type FieldProjection<
+  S extends AnySchema,
+  K extends BookingFieldName<S>,
+> = Readonly<Pick<FieldValues<S["booking"]["fields"]>, K>>;
+
 /** What `requiresFields: K[]` adds to `load`'s context and `check`'s candidate: the proposed values of those Developer Fields, and no others. Nothing when `K` is `never`. */
 export type RequiredFields<
   S extends AnySchema,
@@ -110,7 +116,7 @@ export type RequiredFields<
   ? unknown
   : {
       /** The values the Booking would have: a nullable field is `null` when unset, never missing. */
-      readonly fields: Readonly<Pick<FieldValues<S["booking"]["fields"]>, K>>;
+      readonly fields: FieldProjection<S, K>;
     };
 
 /** `fields` as an erased Policy sees it: every {@link RequiredFields} accepts it. */

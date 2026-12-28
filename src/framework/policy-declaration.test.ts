@@ -1,7 +1,14 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { definePolicy as defineEffectPolicy } from "../effect/index.js";
-import { column, definePolicy, defineSchema } from "../index.js";
+import {
+  column,
+  createScheduler,
+  definePolicy,
+  defineSchema,
+} from "../index.js";
+import type { AnyPlainPolicyOf, FindSlotsParams } from "../index.js";
+import { memoryAdapter } from "../memory/index.js";
 
 const schema = defineSchema({
   booking: {
@@ -85,7 +92,64 @@ function refused(
   ];
 }
 
+declare const search: Omit<FindSlotsParams<typeof schema>, "excludeBookingId">;
+
+/** Never called: Policies defined inline infer as well, with and without requiresFields. */
+function inline() {
+  const none = createScheduler({
+    adapter: memoryAdapter(),
+    policies: [
+      definePolicy(schema, { appliesTo: ["book"], name: "p" }, () => null),
+    ],
+    schema,
+  });
+
+  const one = createScheduler({
+    adapter: memoryAdapter(),
+    policies: [
+      definePolicy(
+        schema,
+        { appliesTo: ["book"], name: "p", requiresFields: ["notes"] },
+        ({ fields }) => fields.notes
+      ),
+    ],
+    schema,
+  });
+
+  return [
+    none.findSlots(search),
+    // @ts-expect-error -- no Policy needs any field.
+    none.findSlots({ ...search, fields: { notes: null } }),
+    one.findSlots({ ...search, fields: { notes: null } }),
+    // @ts-expect-error -- a nullable field must be given, as null.
+    one.findSlots({ ...search, fields: {} }),
+    // @ts-expect-error -- undefined isn't null.
+    one.findSlots({ ...search, fields: { notes: undefined } }),
+  ];
+}
+
+/** Never called: Policies whose types were widened let every field through, unrequired. */
+function widened(policies: readonly AnyPlainPolicyOf<typeof schema>[]) {
+  const scheduler = createScheduler({
+    adapter: memoryAdapter(),
+    policies,
+    schema,
+  });
+
+  return [
+    scheduler.findSlots(search),
+    scheduler.findSlots({ ...search, fields: { customerId: "A" } }),
+    // @ts-expect-error -- not a Developer Field.
+    scheduler.findSlots({ ...search, fields: { nope: "A" } }),
+  ];
+}
+
 describe("definePolicy with requiresFields", () => {
+  it("preserves inline requirements without inventing requirements after widening", () => {
+    expectTypeOf(inline).toBeFunction();
+    expectTypeOf(widened).toBeFunction();
+  });
+
   it("throws on a base column, an unknown field, a non-array, and a target other than book and reschedule", () => {
     expect(define(["book"], ["start"])).toThrow(/requires start/u);
     expect(define(["book"], ["toString"])).toThrow(/requires toString/u);

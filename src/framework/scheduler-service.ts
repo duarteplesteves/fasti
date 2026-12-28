@@ -12,12 +12,9 @@ import type { CancelError, CancelParams, CancelValue } from "./cancel.js";
 import { liftAdapter } from "./effect-adapter.js";
 import type { EffectAdapter } from "./effect-adapter.js";
 import { findFirstSlot } from "./find-first-slot.js";
-import type {
-  FindFirstSlotAction,
-  FindFirstSlotParams,
-} from "./find-first-slot.js";
+import type { FindFirstSlotParams } from "./find-first-slot.js";
 import { findSlots } from "./find-slots.js";
-import type { FindSlotsAction, FindSlotsParams } from "./find-slots.js";
+import type { FindSlotsParams } from "./find-slots.js";
 import type { Form, PolicedWriteAction, WriteAction } from "./forms.js";
 import type { BusySource } from "./occupancy.js";
 import {
@@ -28,14 +25,10 @@ import {
 } from "./plugin.js";
 import type { PluginActionsOf } from "./plugin.js";
 import type { RunnablePolicy } from "./policy-pass.js";
-import type {
-  AnyPolicyOf,
-  LoadErrorFor,
-  RequiredNamesFor,
-  ViolationFor,
-} from "./policy.js";
+import type { AnyPolicyOf, LoadErrorFor, ViolationFor } from "./policy.js";
 import { reschedule } from "./reschedule.js";
 import type { RescheduleError, RescheduleParams } from "./reschedule.js";
+import type { SearchAction } from "./search-action.js";
 import { transition } from "./transition.js";
 import type { TransitionAction, TransitionParams } from "./transition.js";
 import type { AdmitWrite } from "./write-lifecycle.js";
@@ -99,27 +92,9 @@ export type SchedulerActions<
     ViolationFor<P[number] | PluginPolicy<S>, "cancel">
   >;
   /** Free slots on a Resource in a range, zoned in the caller's timezone. */
-  readonly findSlots: FindSlotsAction<
-    F,
-    S,
-    ViolationFor<P[number] | PluginPolicy<S>, "book">,
-    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">,
-    LoadErrorFor<P[number], "book">,
-    LoadErrorFor<P[number], "reschedule">,
-    RequiredNamesFor<P[number], "book">,
-    RequiredNamesFor<P[number], "reschedule">
-  >;
+  readonly findSlots: SearchAction<F, S, P[number], "findSlots">;
   /** The earliest free slot across Resources, or `null`; a tie goes to the Resource listed first. */
-  readonly findFirstSlot: FindFirstSlotAction<
-    F,
-    S,
-    ViolationFor<P[number] | PluginPolicy<S>, "book">,
-    ViolationFor<P[number] | PluginPolicy<S>, "reschedule">,
-    LoadErrorFor<P[number], "book">,
-    LoadErrorFor<P[number], "reschedule">,
-    RequiredNamesFor<P[number], "book">,
-    RequiredNamesFor<P[number], "reschedule">
-  >;
+  readonly findFirstSlot: SearchAction<F, S, P[number], "findFirstSlot">;
 } & PluginActionsOf<S, Tx, F> &
   ([TransitionEdge<S>] extends [never]
     ? unknown
