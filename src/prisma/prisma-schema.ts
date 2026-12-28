@@ -136,6 +136,7 @@ export function renderPrismaSchema(
  * `{ references: { model: "Staff", field: "id" } }` for a foreign key to your Resource model, and
  * `{ omit: ["booking"] }` to keep your own model of a table.
  *
+ * @typeParam S - The schema whose installed Plugins determine which Plugin table names `omit` accepts.
  * @returns The file's text.
  */
 export function prismaSchema<S extends AnySchema>(

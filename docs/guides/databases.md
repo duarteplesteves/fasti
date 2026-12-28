@@ -263,6 +263,8 @@ model Appointment {
 
 **To use a table you already have**, map its names in [`names`](./schema.md), and bring its columns to the types fasti generates. Review the plan from `prisma migration plan` before you apply it: it must not drop or recreate a table that has data, or remove constraints you need.
 
+**In either case, check the Booking backstop**, even if Prisma plans no migration. Compare the table's Postgres `EXCLUDE` constraint with `backstopSql(schema)` from `@fastijs/scheduler/prisma`: it must reject overlapping `[start, end)` ranges for the same Resource, using the mapped columns and only the stored values of blocking Statuses. If it's missing or out of date, [add or replace it in the migration](#the-backstop-on-prisma). If Prisma plans none, review and apply the SQL change separately.
+
 The model is then yours to maintain:
 
 - **Its columns, constraints, indexes, defaults, relations and migrations.** Renaming something in `names` or adding a Developer Field no longer updates it, so make the same change in your model.
@@ -270,7 +272,7 @@ The model is then yours to maintain:
 - **The Status `CHECK`.** When you add a Status or flip its `blocking`, edit the two lists in the `CHECK`: blocking stored values first, then the rest. That changes the contract, so `migration plan` writes a migration, and you can add [`backstopStep(schema)`](#the-backstop-on-prisma) to it. Without that `CHECK`, or if you leave it as it was, Prisma may have nothing to plan, and you must update the backstop yourself.
 - **Your own exclusion constraints.** `backstopStep` drops every exclusion constraint on the Booking table whose name ends in `_no_overlap`, yours included. Rename one you want to keep.
 
-If you keep your own model of every table, you don't need `prismaSchema`.
+If you keep your own model of every table, you can stop calling `prismaSchema`. Remove the old `fasti.prisma` from the contract glob or rewrite it once with every table in `omit` so only the header remains. Otherwise Prisma still reads the old models and rejects the duplicate tables.
 
 ### On either contract
 
