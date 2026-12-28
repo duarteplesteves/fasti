@@ -207,7 +207,70 @@ fasti's models go in a file of their own, `fasti.prisma`, which `prisma.config.t
 
 At runtime nothing changes: load the emitted contract and pass `prismaAdapter(db)`, as above.
 
-fasti's models are named `FastiBooking` and `Fasti<PluginTable>`, whatever you call the tables in `names`. So when you rename a table or column, add a Plugin or change a Developer Field, the next Prisma command rewrites `fasti.prisma` and `prisma migration plan` writes the migration, with renames as `RENAME`, not as a drop and an add. Commit `fasti.prisma` with your migrations.
+fasti's models are named `FastiBooking` and `Fasti<PluginTable>`, whatever you call the tables in `names`. So when you rename a table or column, add a Plugin or change a Developer Field, the next Prisma command rewrites `fasti.prisma` and `prisma migration plan` writes the migration, with renames as `RENAME`, not as a drop and an add. This covers the models fasti generates, not [those you keep yourself](#keep-your-own-model). Commit `fasti.prisma` with your migrations.
+
+#### Keep your own model
+
+Prisma allows one model per table. If you want your own model of a fasti table, for example with relations, extra columns, defaults or indexes, list the table in `omit`, and fasti generates the rest:
+
+```typescript
+// src/schedule.ts
+export const schema = defineSchema({
+  names: {
+    columns: { booking: { resourceId: "staff_id", start: "starts_at", end: "ends_at" } },
+    tables: { booking: "appointments", block: "time_off" },
+  },
+  plugins: [availability(), blocks({ fields: {} })],
+  resource: { idType: column.uuid() },
+});
+
+// prisma.config.ts: writes FastiAvailabilityRule and FastiBlock, but no FastiBooking
+writeFileSync(
+  "./src/prisma/fasti.prisma",
+  prismaSchema(schema, {
+    omit: ["booking"],
+    references: { model: "Staff", field: "id" },
+  }),
+);
+```
+
+```prisma
+// use prisma-8
+model Staff {
+  id Uuid @id
+  appointments Appointment[]
+  @@map("staff")
+}
+
+model Appointment {
+  id Uuid @id
+  staffId Uuid @map("staff_id")
+  startsAt DateTime(as: temporal, precision: 3) @map("starts_at")
+  endsAt DateTime(as: temporal, precision: 3) @map("ends_at")
+  status String
+  source String @default("web") // yours: fasti doesn't know it
+  staff Staff @relation(fields: [staffId], references: [id], onDelete: Restrict, index: false)
+
+  @@index([staffId, startsAt, endsAt], map: "appointments_resource_start_idx")
+  @@check(expression: sql`"status" in ('booked') or "status" in ('cancelled')`, name: "appointments_fasti_status")
+  @@map("appointments")
+}
+```
+
+`omit` takes logical names: `"booking"`, or a Plugin table's name such as `"block"`, not `"time_off"`. It only leaves the model out of the file. fasti still reads and writes the table, so your model must have every column fasti expects, with the same types. fasti finds tables and columns by their names in the database, so your model and field names are up to you.
+
+**To take over a generated model**, move it from `fasti.prisma` to a file of your own, rename it, and add its table to `omit`. Until you change more than the model's name, there is nothing to migrate. Then extend it.
+
+**To use a table you already have**, map its names in [`names`](./schema.md), and bring its columns to the types fasti generates. Review the plan from `prisma migration plan` before you apply it: it must not drop or recreate a table that has data, or remove constraints you need.
+
+The model is then yours to maintain:
+
+- **Its columns, constraints, indexes, defaults, relations and migrations.** Renaming something in `names` or adding a Developer Field no longer updates it, so make the same change in your model.
+- **Extra required columns** need a database default or a [Developer Field](./schema.md), because fasti's inserts fill only the columns it knows.
+- **The Status `CHECK`.** When you add a Status or flip its `blocking`, edit the two lists in the `CHECK`: blocking stored values first, then the rest. That changes the contract, so `migration plan` writes a migration, and you can add [`backstopStep(schema)`](#the-backstop-on-prisma) to it. Without that `CHECK`, or if you leave it as it was, Prisma may have nothing to plan, and you must update the backstop yourself.
+- **Your own exclusion constraints.** `backstopStep` drops every exclusion constraint on the Booking table whose name ends in `_no_overlap`, yours included. Rename one you want to keep.
+
+If you keep your own model of every table, you don't need `prismaSchema`.
 
 ### On either contract
 
@@ -232,7 +295,7 @@ Prisma can't express `EXCLUDE` either, and it refuses a migration that doesn't c
 
 3. Re-emit it with `node migrations/app/<dir>/migration.ts` (or `bun migrations/app/<dir>/migration.ts`), then run `prisma db migrate`.
 
-Do this in the migration that creates the Booking table. Do it again in any later migration that touches the Booking table: renaming it, its columns or a Status, or adding, removing or flipping a blocking Status. Each of these changes the contract, so `migration plan` always writes a migration for it. The step replaces the old constraint, even under an old name, and does nothing when the constraint is already right.
+Do this in the migration that creates the Booking table. Do it again in any later migration that touches the Booking table: renaming it, its columns or a Status, or adding, removing or flipping a blocking Status. With fasti's generated Booking model, each of these changes the contract, so `migration plan` always writes a migration for it. With [your own model](#keep-your-own-model), that depends on its `CHECK`. The step replaces the old constraint, even under an old name, and does nothing when the constraint is already right.
 
 - Run each `migration.ts` once, right after planning. Running an old one again rebuilds its backstop from today's schema.
 - If your schema's imports use `.js` specifiers, re-emit with `npx tsx migrations/app/<dir>/migration.ts`: plain `node` can't resolve them. Bun can, so `bun` works either way.

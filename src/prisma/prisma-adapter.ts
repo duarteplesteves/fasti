@@ -99,7 +99,7 @@ interface AnyTable {
  * @returns The table builder.
  */
 function tableOf(q: Queryable, name: string): AnyTable {
-  // SAFETY: prismaModels puts every fasti table in the contract; tx.sql.public is keyed by physical table name.
+  // SAFETY: every fasti table is in the contract, from prismaModels, prismaSchema or the app's own models; tx.sql.public is keyed by physical table name.
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- the typed builder can't be indexed by a runtime string.
   const tables = q.sql["public"] as unknown as Readonly<
     Partial<Record<string, AnyTable>>
@@ -596,8 +596,8 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
 }
 
 /**
- * The Prisma Adapter, over the tables {@link prismaModels} put in your contract, Plugin tables included. `tx` is Prisma's
- * own transaction, for your writes in the same unit of work.
+ * The Prisma Adapter, over the fasti tables in your contract, Plugin tables included: from {@link prismaModels},
+ * `prismaSchema` or your own models. `tx` is Prisma's own transaction, for your writes in the same unit of work.
  *
  * @returns The Adapter, to pass in `createScheduler`'s `adapter`.
  */

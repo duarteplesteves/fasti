@@ -63,7 +63,7 @@ To put a condition on a Transition, such as "a no-show only after the start", us
 
 ## Changing Statuses later
 
-On Drizzle and Prisma, adding a Status or flipping its `blocking` needs a migration. Your migration tool generates the `CHECK` change, but [the backstop](./databases.md#the-backstop) you redo by hand. If you don't:
+On Drizzle and Prisma, adding a Status or flipping its `blocking` needs a migration. Your migration tool generates the `CHECK` change, unless you [keep your own Prisma model](./databases.md#keep-your-own-model) of the Booking table: then you edit its `CHECK` first. Either way, [the backstop](./databases.md#the-backstop) you redo by hand. If you don't:
 
 - a new blocking Status isn't covered by the backstop;
 - a Status flipped to non-blocking still has its overlaps refused, as `SlotConflict`.

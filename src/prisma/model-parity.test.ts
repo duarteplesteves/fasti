@@ -1,8 +1,12 @@
 import { readFileSync } from "node:fs";
 
 import { defineContract } from "@prisma/orm-postgres/contract-builder";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
+import { availability } from "../framework/plugins/availability.js";
+import { blocks } from "../framework/plugins/blocks.js";
+import { column } from "../schema/column.js";
+import { defineSchema } from "../schema/define-schema.js";
 import {
   defaultParitySchema,
   optionalKindsParitySchema,
@@ -10,7 +14,7 @@ import {
 } from "../test-utils/parity-schemas.js";
 import { pslContract, requiredCapabilities } from "../test-utils/prisma.js";
 import { prismaModels } from "./models.js";
-import { renderPrismaSchema } from "./prisma-schema.js";
+import { prismaSchema, renderPrismaSchema } from "./prisma-schema.js";
 
 /** 0.6's rule and Block storage tables, generated at v0.6.0 from `prismaModels`, by schema, then physical name. */
 // SAFETY: our own fixture, written from 0.6's `defineContract` storage.
@@ -105,5 +109,126 @@ describe("prismaSchema compiles to prismaModels' storage (I-parity)", () => {
       ts.storage.namespaces.public.entries.table
     );
     expect(psl.storage.storageHash).toBe(ts.storage.storageHash);
+  });
+});
+
+/** The storage tables Prisma compiles from `files`, by physical name. */
+async function tables(files: Readonly<Record<string, string>>) {
+  const { storage } = await pslContract(files);
+  const table = storage.namespaces["public"]?.entries.table;
+
+  assert(table !== undefined, "the contract has no public tables");
+
+  return table;
+}
+
+describe("prismaSchema beside models the app keeps, with `omit`", () => {
+  const schema = defineSchema({
+    names: {
+      columns: {
+        booking: {
+          end: "ends_at",
+          resourceId: "staff_id",
+          start: "starts_at",
+        },
+      },
+      tables: { block: "time_off", booking: "appointments" },
+    },
+    plugins: [availability(), blocks({ fields: {} })],
+    resource: { idType: column.uuid() },
+  });
+
+  /** The app's own Booking model: fasti's columns, plus a relation, two columns, an index and its own check. */
+  const app = `// use prisma-8
+model Staff {
+  id Uuid @id
+  appointments Appointment[]
+  @@map("staff")
+}
+
+model Appointment {
+  id Uuid @id
+  staffId Uuid @map("staff_id")
+  startsAt DateTime(as: temporal, precision: 3) @map("starts_at")
+  endsAt DateTime(as: temporal, precision: 3) @map("ends_at")
+  status String @map("status")
+  source String @default("web") @map("source")
+  memo String? @map("memo")
+  staff Staff @relation(fields: [staffId], references: [id], onDelete: Restrict, index: false)
+  @@index([source], map: "appointments_source_idx")
+  @@check(expression: sql\`"status" in ('booked') or "status" in ('cancelled')\`, name: "appointments_status_allowed")
+  @@map("appointments")
+}
+`;
+
+  /** The app's own Block model. */
+  const appBlock = `// use prisma-8
+model TimeOff {
+  id Uuid @id
+  staffId Uuid @map("resourceId")
+  start DateTime(as: temporal, precision: 3)
+  end DateTime(as: temporal, precision: 3)
+  reason String @default("holiday")
+  @@map("time_off")
+}
+`;
+
+  it("Prisma refuses the full output, which declares the app's table again", async () => {
+    await expect(
+      pslContract({ "app.prisma": app, "fasti.prisma": prismaSchema(schema) })
+    ).rejects.toMatchObject({
+      cause: {
+        meta: { code: "CONTRACT.NAME_DUPLICATE", name: "appointments" },
+      },
+    });
+  });
+
+  it("compiles with the Booking omitted: the app's tables unchanged, only the Plugins' added", async () => {
+    const appOnly = await tables({ "app.prisma": app });
+
+    const { availabilityRule, time_off, ...rest } = await tables({
+      "app.prisma": app,
+      "fasti.prisma": prismaSchema(schema, {
+        omit: ["booking"],
+        references: { field: "id", model: "Staff" },
+      }),
+    });
+
+    expect(rest).toStrictEqual(appOnly);
+    expect(Object.keys(rest).toSorted()).toStrictEqual([
+      "appointments",
+      "staff",
+    ]);
+    expect(availabilityRule).toBeDefined();
+    expect(time_off).toBeDefined();
+  });
+
+  it("compiles beside an app-owned Plugin table", async () => {
+    const appOnly = await tables({
+      "app.prisma": app,
+      "block.prisma": appBlock,
+    });
+
+    const { availabilityRule, ...rest } = await tables({
+      "app.prisma": app,
+      "block.prisma": appBlock,
+      "fasti.prisma": prismaSchema(schema, { omit: ["booking", "block"] }),
+    });
+
+    expect(rest).toStrictEqual(appOnly);
+    expect(availabilityRule).toBeDefined();
+  });
+
+  it("changes nothing when every table is omitted: the file is only its header", async () => {
+    const appOnly = await pslContract({ "app.prisma": app });
+
+    const withHeader = await pslContract({
+      "app.prisma": app,
+      "fasti.prisma": prismaSchema(schema, {
+        omit: ["booking", "block", "availabilityRule"],
+      }),
+    });
+
+    expect(withHeader.storage.storageHash).toBe(appOnly.storage.storageHash);
   });
 });
