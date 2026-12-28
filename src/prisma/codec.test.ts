@@ -13,7 +13,7 @@ import {
   encodeStored,
   physicalTables,
 } from "./codec.js";
-import type { ContractSource, PhysicalTable } from "./codec.js";
+import type { PhysicalTable } from "./codec.js";
 import { renderPrismaSchema } from "./prisma-schema.js";
 
 const schema = defineSchema({
@@ -50,7 +50,7 @@ ${instants}
 /** The table with this logical name, as `contract` declares it. */
 function tableOf(
   s: AnySchema,
-  contract: ContractSource["contract"],
+  contract: Parameters<typeof physicalTables>[1]["contract"],
   key = "booking"
 ): PhysicalTable {
   const table = physicalTables(s, { contract }).get(key);
@@ -199,6 +199,26 @@ describe("a Plugin table with a column of every kind", () => {
       ...others,
       instant: start,
     });
+  });
+});
+
+describe("an instant column read as Temporal.Instant, at any precision or storage", () => {
+  it.each([
+    "DateTime(as: temporal)",
+    "DateTime(as: temporal, precision: 6)",
+    "TimestampInstant(3)",
+  ])("%s keeps the Instant as it is", async (type) => {
+    const table = tableOf(
+      schema,
+      await pslContract({
+        "app.prisma": appointments(`  startsAt ${type} @map("starts_at")`),
+      })
+    );
+
+    expect(encodeStored(table, { start })).toStrictEqual({ starts_at: start });
+    expect(decodeStored(table, { starts_at: start })["start"]).toStrictEqual(
+      start
+    );
   });
 });
 

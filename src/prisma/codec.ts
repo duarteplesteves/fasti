@@ -32,7 +32,7 @@ interface ContractNamespace {
 }
 
 /** What fasti reads of a Prisma client: the storage its contract declares. */
-export interface ContractSource {
+interface ContractSource {
   readonly contract: {
     readonly storage: {
       readonly namespaces: Readonly<Partial<Record<string, ContractNamespace>>>;
@@ -121,6 +121,34 @@ export function physical(t: PhysicalTable, key: string): string {
 }
 
 /**
+ * The error for instant column `c` of `t`, which the contract declares as `found`.
+ *
+ * @returns The error, naming the table, the column and the fix.
+ */
+function unusable(t: PhysicalTable, c: PhysicalColumn, found: string): Error {
+  return new Error(
+    `prismaAdapter: column "${c.name}" of table "${t.name}" is ${found} in the contract; fasti stores instants as timestamptz(3), so declare it DateTime or DateTime(as: temporal, precision: 3)`
+  );
+}
+
+/**
+ * The physical names of every column of `t`, to select.
+ *
+ * @returns The names; throws on an instant column the contract lacks, as Prisma's own error names no table.
+ */
+export function allColumns(t: PhysicalTable): string[] {
+  return Object.keys(t.columns).map((key) => {
+    const c = columnOf(t, key);
+
+    if (c.kind === "instant" && c.declared === undefined) {
+      throw unusable(t, c, "missing");
+    }
+
+    return c.name;
+  });
+}
+
+/**
  * Whether Prisma reads and writes instant column `c` of `t` as a `Date`.
  *
  * @returns `true` for a `Date`, `false` for a `Temporal.Instant`; throws, naming the column, on any other codec.
@@ -147,9 +175,7 @@ function usesDate(t: PhysicalTable, c: PhysicalColumn): boolean {
       ? `${codecId} with ${precision === undefined ? "no precision" : `precision ${JSON.stringify(precision)}`}`
       : (codecId ?? "missing");
 
-  throw new Error(
-    `prismaAdapter: column "${c.name}" of table "${t.name}" is ${found} in the contract; fasti stores instants as timestamptz(3), so declare it DateTime or DateTime(as: temporal, precision: 3)`
-  );
+  throw unusable(t, c, found);
 }
 
 /**

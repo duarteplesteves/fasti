@@ -15,6 +15,7 @@ import { noOverlapConstraint } from "../schema/backstop-sql.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { statusCodec } from "../schema/status-codec.js";
 import {
+  allColumns,
   decodeBooking,
   decodeStored,
   encodeBooking,
@@ -153,15 +154,6 @@ async function rowsOf(q: Queryable, plan: Plan): Promise<readonly PrismaRow[]> {
   // SAFETY: the plan reads fasti's columns, decoded by the contract's codecs into PrismaValues.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is looked up untyped.
   return (await q.query(plan)) as readonly PrismaRow[];
-}
-
-/**
- * Every column of `t`.
- *
- * @returns The physical names.
- */
-function allColumns(t: PhysicalTable): string[] {
-  return Object.keys(t.columns).map((key) => physical(t, key));
 }
 
 /**
@@ -402,7 +394,7 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
         const t = tables.get(key);
 
         if (t === undefined) {
-          throw new Error(`prismaAdapter: no Plugin table "${key}"`);
+          throw new Error(`prismaAdapter: no table "${key}" in the schema`);
         }
 
         return t;

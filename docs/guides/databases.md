@@ -278,14 +278,14 @@ If you keep your own model of every table, you can stop calling `prismaSchema`. 
 
 fasti stores every instant as `timestamptz(3)`: `start`, `end`, and each `column.instant()` of yours or a Plugin's. In your own model, Prisma can read such a column as `Date` or as `Temporal.Instant`. fasti looks up each column's type in your contract and converts, so both can be in one contract, one table or one row. fasti's own API takes and returns `Temporal.Instant` either way, and your own queries, on `tx` too, get the type you declared.
 
-| In your `.prisma` model                | Postgres type    | Your queries read  | With fasti                                                           |
-| -------------------------------------- | ---------------- | ------------------ | -------------------------------------------------------------------- |
-| `DateTime`                             | `timestamptz(3)` | `Date`             | Works                                                                |
-| `DateTime(as: temporal, precision: 3)` | `timestamptz(3)` | `Temporal.Instant` | Works; what fasti generates                                          |
-| `DateTime(storage: timestamp)`         | `timestamp(3)`   | `Date`             | Not supported: `AdapterError`, and the backstop can't be created     |
-| `TimestampInstant(3)`                  | `timestamp(3)`   | `Temporal.Instant` | Not supported: Actions run, but the backstop can't be created        |
+| In your `.prisma` model                | Postgres type    | Your queries read  | With fasti                                                          |
+| -------------------------------------- | ---------------- | ------------------ | ------------------------------------------------------------------- |
+| `DateTime`                             | `timestamptz(3)` | `Date`             | Works                                                               |
+| `DateTime(as: temporal, precision: 3)` | `timestamptz(3)` | `Temporal.Instant` | Works; what fasti generates                                         |
+| `DateTime(storage: timestamp)`         | `timestamp(3)`   | `Date`             | Not supported: `AdapterError`, and no backstop on `start` and `end` |
+| `TimestampInstant(3)`                  | `timestamp(3)`   | `Temporal.Instant` | Not supported: Actions run, but no backstop on `start` and `end`    |
 
-Any other type, such as `DateTime(as: string)` or `DateTime(precision: 6)`, gives an `AdapterError` whose `cause` names the table, the column and the fix. A `Date` has no microseconds, so fasti couldn't recognize a row that has them when it updates it.
+Other precisions of the Temporal types work too, as before. A type that reads as neither, such as `DateTime(as: string)`, or a `Date` at another precision, such as `DateTime(precision: 6)`, gives an `AdapterError` whose `cause` names the table, the column and the fix. A `Date` has no microseconds, so fasti couldn't recognize a row that has them when it updates it.
 
 **`DateTime` and `DateTime(storage: timestamp)` both read as `Date`, but store different things.** `timestamptz` is a point in time. `timestamp` is a date and a time with no timezone, so the same value means different instants depending on who reads it, and Postgres refuses it in the backstop.
 

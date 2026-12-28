@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, assert, beforeAll, describe, expect, it } from "vitest";
 
 import type { BookingId } from "../core/types.js";
+import { mintBookingId } from "../framework/booking-id.js";
 import { createScheduler } from "../framework/create-scheduler.js";
 import { blocks } from "../framework/plugins/blocks.js";
 import { backstopSql } from "../schema/backstop-sql.js";
@@ -272,6 +273,43 @@ describe.skipIf(url === undefined).each([
       const row = { staff_id: resourceId, starts_at: own };
 
       expect(seen).toStrictEqual([row, row]);
+    });
+
+    it("a read of an instant column the contract lacks names the table, the column and the fix", async () => {
+      const misnamed = defineSchema({
+        names: {
+          columns: {
+            booking: {
+              end: "ends_at",
+              resourceId: "staff_id",
+              start: "begins_at",
+            },
+          },
+          tables: { booking: "appointments" },
+        },
+        resource: { idType: column.uuid() },
+      });
+
+      const reads = prismaAdapter(database.db)(misnamed);
+
+      const cause = {
+        message:
+          'prismaAdapter: column "begins_at" of table "appointments" is missing in the contract; fasti stores instants as timestamptz(3), so declare it DateTime or DateTime(as: temporal, precision: 3)',
+      };
+
+      await expect(
+        reads.listBookings({
+          overlapping: { from: at(10), to: at(11) },
+          resourceId: randomUUID(),
+        })
+      ).rejects.toMatchObject({
+        cause,
+        message: "prismaAdapter: listBookings failed",
+      });
+      await expect(reads.getBooking(mintBookingId())).rejects.toMatchObject({
+        cause,
+        message: "prismaAdapter: getBooking failed",
+      });
     });
 
     it("keeps instants that share a Lisbon local time apart: adjacent Bookings fit, a conflict reports exact bounds", async () => {
