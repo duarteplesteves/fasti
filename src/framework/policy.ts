@@ -1,3 +1,5 @@
+import { Predicate } from "effect";
+
 import type { ListBookingsQuery } from "../adapter/contract.js";
 import type { FieldValues, ResourceIdOf } from "../adapter/records.js";
 import type { BookingId } from "../core/types.js";
@@ -237,16 +239,16 @@ export type RelaxedNames<X> = X extends readonly (infer N)[] ? N : never;
  * `true` when every tuple in `X` has a required entry, before any optional or rest one, that can only be the name `N`.
  * Otherwise `false`, or `boolean` when only some of the tuples do.
  */
-type SurelyRelaxes<X, N> = X extends readonly [infer H, ...infer Rest]
+type SurelyIncludes<X, N> = X extends readonly [infer H, ...infer Rest]
   ? [H, N] extends [N, H]
     ? true
-    : SurelyRelaxes<Rest, N>
+    : SurelyIncludes<Rest, N>
   : false;
 
 /** The Violations in union `W` that can still refuse the call: those whose Policy `X` doesn't surely relax. */
 type Unrelaxed<W, X> =
   W extends Violation<string, unknown>
-    ? [SurelyRelaxes<X, W["policy"]>] extends [true]
+    ? [SurelyIncludes<X, W["policy"]>] extends [true]
       ? never
       : W
     : never;
@@ -301,13 +303,20 @@ export type UniqueNames<
     : UniqueNames<Rest, Seen | H["name"]>
   : unknown;
 
+/** Every key a callback sees must occur in every possible declaration, not just in its element type. */
+type DeclaredFields<F extends readonly string[]> = {
+  [K in F[number]]: SurelyIncludes<F, K>;
+}[F[number]] extends true
+  ? F
+  : never;
+
 /** Params of {@link definePolicy}: its name and targets. Its `load` and `check` come next, as their own arguments. */
-export interface DefinePolicyParams<
+export type DefinePolicyParams<
   S extends AnySchema,
   N extends string,
   T extends PolicyTarget<S>,
-  K extends BookingFieldName<S> = never,
-> {
+  F extends readonly BookingFieldName<S>[] = readonly [],
+> = {
   /** Unique per scheduler, across the app's Policies and the installed Plugins'. */
   readonly name: N;
   /** The Actions and declared Transition edges that run it; at least one. */
@@ -316,10 +325,10 @@ export interface DefinePolicyParams<
    * The Booking Developer Fields `load` and `check` get, as `fields`. A search for a new Booking must then pass them.
    * Only when every target is `book` or `reschedule`.
    */
-  readonly requiresFields?: [T] extends ["book" | "reschedule"]
-    ? readonly K[]
-    : never;
-}
+  readonly requiresFields?: [T] extends ["book" | "reschedule"] ? F : never;
+} & ([F[number]] extends [never]
+  ? unknown
+  : { readonly requiresFields: DeclaredFields<F> });
 
 /** {@link DefinePolicyParams}, erased. */
 export interface ErasedPolicyParams {
@@ -339,20 +348,9 @@ export interface ErasedPolicyParams {
  */
 export function parseRequiresFields(
   schema: AnySchema,
-  { appliesTo, name, requiresFields = [] }: ErasedPolicyParams
+  { appliesTo, name, requiresFields }: ErasedPolicyParams
 ): Pick<ErasedPolicyParams, "requiresFields"> {
-  // Widened, since Array.isArray would narrow a readonly array to any[].
-  const given: unknown = requiresFields;
-
-  if (!Array.isArray(given)) {
-    throw new TypeError(
-      `fasti: Policy ${name}'s requiresFields must be an array of Booking Developer Fields`
-    );
-  }
-
-  const names = [...new Set(requiresFields)];
-
-  if (names.length === 0) {
+  if (requiresFields === undefined) {
     return {};
   }
 
@@ -362,17 +360,32 @@ export function parseRequiresFields(
     );
   }
 
-  const unknown = names.find(
-    (field) => !Object.hasOwn(schema.booking.fields, field)
-  );
-
-  if (unknown !== undefined) {
-    throw new Error(
-      `fasti: Policy ${name} requires ${unknown}, which isn't a Booking Developer Field`
+  if (!Array.isArray(requiresFields)) {
+    throw new TypeError(
+      `fasti: Policy ${name}'s requiresFields must be an array of Booking Developer Fields`
     );
   }
 
-  return { requiresFields: names };
+  const entries: readonly unknown[] = requiresFields;
+  const names = new Set<string>();
+
+  for (const field of entries) {
+    if (!Predicate.isString(field)) {
+      throw new TypeError(
+        `fasti: Policy ${name}'s requiresFields must contain only strings`
+      );
+    }
+
+    if (!Object.hasOwn(schema.booking.fields, field)) {
+      throw new Error(
+        `fasti: Policy ${name} requires ${field}, which isn't a Booking Developer Field`
+      );
+    }
+
+    names.add(field);
+  }
+
+  return names.size === 0 ? {} : { requiresFields: [...names] };
 }
 
 /**
@@ -399,7 +412,7 @@ export function checkPolicyTargets(
   checkEdgeTargets(schema, `Policy ${name}`, appliesTo);
 }
 
-// `NoInfer<K>` on the results below: otherwise a Policy written inline in `policies` infers every Developer Field from the context.
+// Only the declaration supplies field names, never a callback annotation or the surrounding registry.
 
 /**
  * Define a Policy over `schema`: a rule a booking must keep, reported as `PolicyViolation` when broken.
@@ -423,14 +436,14 @@ export function definePolicy<
   const N extends string,
   const T extends PolicyTarget<S>,
   C,
-  const K extends BookingFieldName<S> = never,
+  const F extends readonly BookingFieldName<S>[] = readonly [],
 >(
   schema: S,
-  params: DefinePolicyParams<S, N, T, K>,
+  params: DefinePolicyParams<S, N, T, F>,
   check: (
-    candidate: CandidateFor<S, T> & RequiredFields<S, K>
+    candidate: CandidateFor<S, T> & RequiredFields<S, NoInfer<F[number]>>
   ) => C & SyncResult<C>
-): Policy<S, N, T, Exclude<C, null>, undefined, NoInfer<K>>;
+): Policy<S, N, T, Exclude<C, null>, undefined, NoInfer<F[number]>>;
 /**
  * Define a Policy over `schema` whose `check` reads data: `load` fetches it once per Action call, under the Resource Lock.
  *
@@ -451,16 +464,18 @@ export function definePolicy<
   const T extends PolicyTarget<S>,
   L,
   C,
-  const K extends BookingFieldName<S> = never,
+  const F extends readonly BookingFieldName<S>[] = readonly [],
 >(
   schema: S,
-  params: DefinePolicyParams<S, N, T, K>,
-  load: (ctx: LoadContext<S> & RequiredFields<S, K>) => L & PlainResult<L>,
+  params: DefinePolicyParams<S, N, T, F>,
+  load: (
+    ctx: LoadContext<S> & RequiredFields<S, NoInfer<F[number]>>
+  ) => L & PlainResult<L>,
   check: (
-    candidate: CandidateFor<S, T> & RequiredFields<S, K>,
+    candidate: CandidateFor<S, T> & RequiredFields<S, NoInfer<F[number]>>,
     data: NoInfer<Awaited<L>>
   ) => C & SyncResult<C>
-): Policy<S, N, T, Exclude<C, null>, Awaited<L>, NoInfer<K>>;
+): Policy<S, N, T, Exclude<C, null>, Awaited<L>, NoInfer<F[number]>>;
 export function definePolicy(
   schema: AnySchema,
   params: ErasedPolicyParams,

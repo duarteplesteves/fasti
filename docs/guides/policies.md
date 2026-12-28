@@ -161,6 +161,7 @@ await scheduler.findSlots({ ...search, excludeBookingId: id });
 await scheduler.findSlots({ ...search, excludeBookingId: id, fields: { customerId: nextCustomer } });
 ```
 
+- Write `requiresFields` inline or use a tuple such as `const required = ["customerId", "notes"] as const`. An array of possible names cannot guarantee which fields the Policy receives.
 - A search needs the fields of **every** Policy on `book`, and no others. Relaxed Policies count too: they still run, to fill `waived`.
 - An optional field is `T | null`, never missing. Instants are cut to the millisecond, as in the database.
 - A missing or wrongly typed value is `InvalidParams` at `["fields", "customerId"]`, before any database call. The message never contains the value.

@@ -128,14 +128,14 @@ export function definePolicy<
   const N extends string,
   const T extends PolicyTarget<S>,
   C,
-  const K extends BookingFieldName<S> = never,
+  const F extends readonly BookingFieldName<S>[] = readonly [],
 >(
   schema: S,
-  params: DefinePolicyParams<S, N, T, K>,
+  params: DefinePolicyParams<S, N, T, F>,
   check: (
-    candidate: CandidateFor<S, T> & RequiredFields<S, K>
+    candidate: CandidateFor<S, T> & RequiredFields<S, NoInfer<F[number]>>
   ) => C & SyncResult<C>
-): Policy<S, N, T, Exclude<C, null>, undefined, NoInfer<K>>;
+): Policy<S, N, T, Exclude<C, null>, undefined, NoInfer<F[number]>>;
 /**
  * Define an Effect-native Policy whose `load` is built by an Effect: it runs once per Layer build, with the Layer's services, and returns `load`.
  * Its requirements and failures become the Layer's. `load` runs on each Action call's fiber, under the Resource Lock; a failure other than
@@ -161,16 +161,16 @@ export function definePolicy<
   BE,
   R,
   C,
-  const K extends BookingFieldName<S> = never,
+  const F extends readonly BookingFieldName<S>[] = readonly [],
 >(
   schema: S,
-  params: DefinePolicyParams<S, N, T, K>,
-  makeLoad: Effect.Effect<EffectLoad<S, Data, LE, K>, BE, R>,
+  params: DefinePolicyParams<S, N, T, F>,
+  makeLoad: Effect.Effect<EffectLoad<S, Data, LE, NoInfer<F[number]>>, BE, R>,
   check: (
-    candidate: CandidateFor<S, T> & RequiredFields<S, K>,
+    candidate: CandidateFor<S, T> & RequiredFields<S, NoInfer<F[number]>>,
     data: NoInfer<Data>
   ) => C & SyncResult<C>
-): EffectPolicy<S, N, T, Exclude<C, null>, Data, LE, BE, R, NoInfer<K>>;
+): EffectPolicy<S, N, T, Exclude<C, null>, Data, LE, BE, R, NoInfer<F[number]>>;
 /**
  * Define an Effect-native Policy with a direct `load`: an Effect, run on each Action call's fiber, under the Resource Lock.
  *
@@ -185,16 +185,26 @@ export function definePolicy<
   Data,
   LE,
   C,
-  const K extends BookingFieldName<S> = never,
+  const F extends readonly BookingFieldName<S>[] = readonly [],
 >(
   schema: S,
-  params: DefinePolicyParams<S, N, T, K>,
-  load: EffectLoad<S, Data, LE, K>,
+  params: DefinePolicyParams<S, N, T, F>,
+  load: EffectLoad<S, Data, LE, NoInfer<F[number]>>,
   check: (
-    candidate: CandidateFor<S, T> & RequiredFields<S, K>,
+    candidate: CandidateFor<S, T> & RequiredFields<S, NoInfer<F[number]>>,
     data: NoInfer<Data>
   ) => C & SyncResult<C>
-): EffectPolicy<S, N, T, Exclude<C, null>, Data, LE, never, never, NoInfer<K>>;
+): EffectPolicy<
+  S,
+  N,
+  T,
+  Exclude<C, null>,
+  Data,
+  LE,
+  never,
+  never,
+  NoInfer<F[number]>
+>;
 export function definePolicy(
   schema: AnySchema,
   params: ErasedPolicyParams,
