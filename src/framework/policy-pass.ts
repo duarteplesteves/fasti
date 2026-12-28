@@ -1,9 +1,11 @@
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 import type { Context } from "effect";
 
 import { checked } from "../core/result.js";
-import type { InvalidParams, Result } from "../core/result.js";
+import type { InvalidParams, Issue, Result } from "../core/result.js";
+import type { AnyColumn } from "../schema/column.js";
 import type { AnySchema } from "../schema/define-schema.js";
+import type { FieldValue } from "./booking.js";
 import type { EffectReads } from "./effect-adapter.js";
 import type {
   AdapterError,
@@ -31,6 +33,9 @@ export interface LoadArgs<S extends AnySchema> {
   readonly now: Temporal.Instant;
 }
 
+/** Developer Field values by name. */
+type Values = Readonly<Record<string, FieldValue>>;
+
 /** How a `load` fails: a read's `AdapterError`, or an Effect-native `load`'s own failure, named. */
 export type LoadError = AdapterError | PolicyLoadError;
 
@@ -38,6 +43,8 @@ export type LoadError = AdapterError | PolicyLoadError;
 export interface RunnablePolicy<S extends AnySchema> {
   readonly name: string;
   readonly appliesTo: readonly PolicyTarget<S>[];
+  /** The Developer Fields it gets as `fields`, in `load` and `check`; with none, neither gets `fields`. */
+  readonly requiresFields: readonly string[];
   readonly load:
     | ((
         reads: EffectReads<S>,
@@ -95,7 +102,7 @@ function promiseReads<S extends AnySchema>(
 export function appPolicy<S extends AnySchema>(
   policy: AnyPlainPolicyOf<S>
 ): RunnablePolicy<S> {
-  const { appliesTo, check, load, name } = policy;
+  const { appliesTo, check, load, name, requiresFields = [] } = policy;
 
   return {
     appliesTo,
@@ -106,13 +113,18 @@ export function appPolicy<S extends AnySchema>(
         Effect.flatMap(Effect.context(), (services) =>
           attempt(
             async (signal) =>
-              await load({
-                ...ctx,
-                reads: promiseReads(reads, services, signal),
-              })
+              await load(
+                // SAFETY: the pass adds `fields` to `ctx` exactly when the Policy requires some.
+                // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases which ones.
+                {
+                  ...ctx,
+                  reads: promiseReads(reads, services, signal),
+                } as never
+              )
           )
         )),
     name,
+    requiresFields,
   };
 }
 
@@ -120,24 +132,60 @@ export function appPolicy<S extends AnySchema>(
 interface Loaded<S extends AnySchema> {
   readonly policy: RunnablePolicy<S>;
   readonly data: unknown;
+  /** The proposed values of the fields it requires; `null` when it requires none. */
+  readonly fields: Values | null;
 }
 
 /**
- * Run each Policy's `load` once, in order. A failing read is `AdapterError`, an Effect-native `load`'s own failure `PolicyLoadError`; any other throw is a defect.
+ * The part of `proposed` that `policy` may see. Frozen: `load` and every `check` share it.
+ *
+ * @returns The values of the fields it requires, or `null` when it requires none.
+ */
+function requiredOf<S extends AnySchema>(
+  { requiresFields }: RunnablePolicy<S>,
+  proposed: Values
+): Values | null {
+  return requiresFields.length === 0
+    ? null
+    : Object.freeze(
+        Object.fromEntries(
+          requiresFields.map((name) => [name, proposed[name] ?? null])
+        )
+      );
+}
+
+/**
+ * `base` as a Policy sees it.
+ *
+ * @returns `base`, with `fields` added when the Policy requires some.
+ */
+function withFields<T extends object>(base: T, fields: Values | null): T {
+  return fields === null ? base : { ...base, fields };
+}
+
+/**
+ * Run each Policy's `load` once, in order, on the fields of `proposed` it requires. A failing read is `AdapterError`, an Effect-native `load`'s own failure `PolicyLoadError`; any other throw is a defect.
  *
  * @returns An Effect of each Policy with its loaded data, in order; it fails with `AdapterError` or `PolicyLoadError`.
  */
 export function loadPolicies<S extends AnySchema>(
   reads: EffectReads<S>,
   policies: readonly RunnablePolicy<S>[],
-  ctx: LoadArgs<S>
+  ctx: LoadArgs<S>,
+  proposed: Values
 ): Effect.Effect<readonly Loaded<S>[], LoadError> {
   // Effect.forEach runs them in order, one at a time.
-  return Effect.forEach(policies, (policy) =>
-    policy.load === null
-      ? Effect.succeed({ data: undefined, policy })
-      : Effect.map(policy.load(reads, ctx), (data) => ({ data, policy }))
-  );
+  return Effect.forEach(policies, (policy) => {
+    const fields = requiredOf(policy, proposed);
+
+    return policy.load === null
+      ? Effect.succeed({ data: undefined, fields, policy })
+      : Effect.map(policy.load(reads, withFields(ctx, fields)), (data) => ({
+          data,
+          fields,
+          policy,
+        }));
+  });
 }
 
 /** `relax` as an Action's implementation receives it: typed for callers by the Action, unparsed here, since plain-JS callers get past the types. */
@@ -195,6 +243,65 @@ export function parseRelax<S extends AnySchema>(
   );
 }
 
+/** Each Developer Field kind: whether a value is one, and how a message names it. */
+const kinds: Readonly<
+  Record<
+    AnyColumn["kind"],
+    { readonly name: string; readonly is: (value: FieldValue) => boolean }
+  >
+> = {
+  boolean: { is: Predicate.isBoolean, name: "a boolean" },
+  instant: {
+    is: (value) => value instanceof Temporal.Instant,
+    name: "a Temporal.Instant",
+  },
+  integer: { is: Number.isSafeInteger, name: "a whole number" },
+  text: { is: Predicate.isString, name: "a string" },
+  uuid: { is: Predicate.isString, name: "a string" },
+};
+
+/**
+ * Check `values` for the Developer Fields `policies` require, relaxed ones included, before any Adapter call. Messages never carry a value.
+ *
+ * @param missing - What a required name absent from `values` is: an issue, or `stored` when the Booking has it.
+ * @returns One issue at `["fields", name]` per field that is missing or has the wrong type.
+ */
+export function checkRequiredFields<S extends AnySchema>(
+  schema: S,
+  policies: readonly RunnablePolicy<S>[],
+  values: Readonly<Record<string, FieldValue>>,
+  missing: "issue" | "stored"
+): Issue[] {
+  const names = new Set(policies.flatMap((p) => p.requiresFields));
+
+  return [...names].flatMap((name) => {
+    const field = schema.booking.fields[name];
+    const value = values[name];
+
+    if (value === undefined) {
+      return missing === "stored"
+        ? []
+        : [
+            {
+              message: `fields.${name} is required by a Policy`,
+              path: ["fields", name],
+            },
+          ];
+    }
+
+    // `undefined` only on a hand-built Policy: definePolicy checks the names.
+    return field === undefined ||
+      (value === null ? !field.required : kinds[field.type.kind].is(value))
+      ? []
+      : [
+          {
+            message: `fields.${name} must be ${kinds[field.type.kind].name}${field.required ? "" : " or null"}`,
+            path: ["fields", name],
+          },
+        ];
+  });
+}
+
 /** The broken Policies, split by `relax`. */
 interface Judged {
   readonly violations: Violation<string, unknown>[];
@@ -211,10 +318,11 @@ export function judge<S extends AnySchema>(
   candidate: Candidate<S>,
   relax: readonly string[]
 ): Judged {
-  const broken = loaded.flatMap(({ data, policy }) => {
+  const broken = loaded.flatMap(({ data, fields, policy }) => {
+    const seen = withFields(candidate, fields);
     // SAFETY: `applicable` picked this Policy for `candidate.action`, so it takes this candidate; `data` came from its own `load`.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases each Policy's candidate and Data types.
-    const detail = policy.check(candidate as never, data as never);
+    const detail = policy.check(seen as never, data as never);
 
     return detail === null ? [] : [{ detail, policy: policy.name }];
   });
@@ -228,6 +336,7 @@ export function judge<S extends AnySchema>(
 /**
  * Load and check every Policy in `policies` for `candidate`, under the lock, after the Invariants (ADR 014). Every one runs, relaxed ones too: fails `PolicyViolation` with the unrelaxed broken ones, else succeeds with the relaxed broken ones (`waived`).
  *
+ * @param proposed - The Developer Field values the write would store; each Policy sees only the ones it requires.
  * @returns An Effect of the relaxed Violations; it fails with `PolicyViolation`, `AdapterError` or `PolicyLoadError`.
  */
 export function enforcePolicies<
@@ -237,7 +346,8 @@ export function enforcePolicies<
   reads: EffectReads<S>,
   policies: readonly P[],
   candidate: Candidate<S>,
-  relax: readonly string[]
+  relax: readonly string[],
+  proposed: Values
 ): Effect.Effect<
   ViolationOf<P>[],
   PolicyViolation<ViolationOf<P>> | LoadError
@@ -251,7 +361,12 @@ export function enforcePolicies<
       : candidate;
 
   return Effect.flatMap(
-    loadPolicies(reads, policies, { from: start, now, resourceId, to: end }),
+    loadPolicies(
+      reads,
+      policies,
+      { from: start, now, resourceId, to: end },
+      proposed
+    ),
     (loaded) => {
       // SAFETY: each Violation carries the name and `check` result of one of `policies`.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- judge works over the erased registry.

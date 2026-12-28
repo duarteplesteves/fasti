@@ -107,11 +107,17 @@ if (slots.ok) {
   // 08:30 has waived: [{ policy: "availability", detail: {} }], 09:00 has waived: []
   ```
 
-- **For moving a Booking.** Pass `excludeBookingId` to list the times `reschedule` would accept. That Booking leaves the overlap check, and each slot is judged by `reschedule`'s Policies instead of `book`'s. An unknown id is `BookingNotFound`.
+- **`fields`.** When a Policy on `book` [requires Developer Fields](./policies.md#using-the-bookings-own-fields), the search takes their values, and TypeScript asks for them. Otherwise there is no `fields`:
+
+  ```typescript
+  await scheduler.findSlots({ ...search, fields: { customerId } });
+  ```
+
+- **For moving a Booking.** Pass `excludeBookingId` to list the times `reschedule` would accept. That Booking leaves the overlap check, and each slot is judged by `reschedule`'s Policies instead of `book`'s, on the Booking's own Developer Fields. To try other values, pass them in `fields`: they aren't stored. An unknown id is `BookingNotFound`.
 
 ## `findFirstSlot`
 
-The earliest free slot across several Resources, or `null` when none has one. It takes `findSlots`' params, with `resourceIds` in place of `resourceId`, and judges each Resource exactly as `findSlots` does (Policies, `relax`, `excludeBookingId`).
+The earliest free slot across several Resources, or `null` when none has one. It takes `findSlots`' params, with `resourceIds` in place of `resourceId`, and judges each Resource exactly as `findSlots` does (Policies, `relax`, `fields`, `excludeBookingId`).
 
 ```typescript
 const first = await scheduler.findFirstSlot({

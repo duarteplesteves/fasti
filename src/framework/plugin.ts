@@ -706,6 +706,7 @@ export function pluginPolicies<S extends AnySchema>(
             records: handles(Object.keys(tables), reads, null),
           } as never) as Effect.Effect<unknown, AdapterError>),
       name,
+      requiresFields: [],
     }))
   );
 }

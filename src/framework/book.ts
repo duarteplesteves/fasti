@@ -17,7 +17,12 @@ import type {
 } from "./errors.js";
 import { checkOverlap, conflictsAt } from "./occupancy.js";
 import type { ConflictOf } from "./occupancy.js";
-import { applicable, enforcePolicies, parseRelax } from "./policy-pass.js";
+import {
+  applicable,
+  checkRequiredFields,
+  enforcePolicies,
+  parseRelax,
+} from "./policy-pass.js";
 import type { UnparsedRelax } from "./policy-pass.js";
 import type { ActionContext } from "./scheduler-service.js";
 import { writeUnit } from "./write-unit.js";
@@ -135,6 +140,21 @@ export function book<S extends AnySchema, Tx, R = never>(
 
   const relax = relaxed.value;
 
+  // Resolved once: the Policies judge the values the record stores.
+  const values = fieldValues<S["booking"]["fields"]>(
+    ctx.schema.booking.fields,
+    params
+  );
+
+  const checkedFields = checked(
+    checkRequiredFields(ctx.schema, policies, values, "issue"),
+    () => null
+  );
+
+  if (!checkedFields.ok) {
+    return Effect.fail(checkedFields.error);
+  }
+
   return writeUnit(
     ctx,
     { action: "book", resourceId },
@@ -149,16 +169,14 @@ export function book<S extends AnySchema, Tx, R = never>(
           locked,
           policies,
           { action: "book", end, now, resourceId, start },
-          relax ?? []
+          relax ?? [],
+          values
         );
 
         // SAFETY: the base columns are set, and every schema field is set: required ones by BookParams' type, optional ones to their value or `null`.
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the schema's field names are only known at runtime.
         const record = {
-          ...fieldValues<S["booking"]["fields"]>(
-            ctx.schema.booking.fields,
-            params
-          ),
+          ...values,
           end,
           id: mintBookingId(),
           resourceId,

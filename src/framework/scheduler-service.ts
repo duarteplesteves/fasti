@@ -28,7 +28,12 @@ import {
 } from "./plugin.js";
 import type { PluginActionsOf } from "./plugin.js";
 import type { RunnablePolicy } from "./policy-pass.js";
-import type { AnyPolicyOf, LoadErrorFor, ViolationFor } from "./policy.js";
+import type {
+  AnyPolicyOf,
+  LoadErrorFor,
+  RequiredNamesFor,
+  ViolationFor,
+} from "./policy.js";
 import { reschedule } from "./reschedule.js";
 import type { RescheduleError, RescheduleParams } from "./reschedule.js";
 import { transition } from "./transition.js";
@@ -100,7 +105,9 @@ export type SchedulerActions<
     ViolationFor<P[number] | PluginPolicy<S>, "book">,
     ViolationFor<P[number] | PluginPolicy<S>, "reschedule">,
     LoadErrorFor<P[number], "book">,
-    LoadErrorFor<P[number], "reschedule">
+    LoadErrorFor<P[number], "reschedule">,
+    RequiredNamesFor<P[number], "book">,
+    RequiredNamesFor<P[number], "reschedule">
   >;
   /** The earliest free slot across Resources, or `null`; a tie goes to the Resource listed first. */
   readonly findFirstSlot: FindFirstSlotAction<
@@ -109,7 +116,9 @@ export type SchedulerActions<
     ViolationFor<P[number] | PluginPolicy<S>, "book">,
     ViolationFor<P[number] | PluginPolicy<S>, "reschedule">,
     LoadErrorFor<P[number], "book">,
-    LoadErrorFor<P[number], "reschedule">
+    LoadErrorFor<P[number], "reschedule">,
+    RequiredNamesFor<P[number], "book">,
+    RequiredNamesFor<P[number], "reschedule">
   >;
 } & PluginActionsOf<S, Tx, F> &
   ([TransitionEdge<S>] extends [never]

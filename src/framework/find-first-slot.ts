@@ -14,10 +14,17 @@ import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { floorMs } from "./booking.js";
 import type { PolicyLoadError } from "./errors.js";
-import { findSlots } from "./find-slots.js";
-import type { FindSlotsError, FindSlotsParams, Slot } from "./find-slots.js";
+import { findSlots, searchFields } from "./find-slots.js";
+import type {
+  FindSlotsError,
+  FindSlotsParams,
+  MoveSearchFields,
+  NewSearchFields,
+  Slot,
+  UnparsedFields,
+} from "./find-slots.js";
 import type { Form, Run } from "./forms.js";
-import { applicable, parseRelax } from "./policy-pass.js";
+import { applicable, checkRequiredFields, parseRelax } from "./policy-pass.js";
 import type { UnparsedRelax } from "./policy-pass.js";
 import type { RelaxedNames, Violation } from "./policy.js";
 import type { ActionContext } from "./scheduler-service.js";
@@ -49,7 +56,7 @@ type FirstSlot<S extends AnySchema, W, X> = Slot<
   Extract<W, { readonly policy: RelaxedNames<X> }>
 > | null;
 
-/** `findFirstSlot` in form `F`: `relax`, `waived` and the load failures (`LB`, `LRs`) narrow by `excludeBookingId`, as `findSlots`' do. */
+/** `findFirstSlot` in form `F`: `relax`, `waived`, the load failures (`LB`, `LRs`) and `fields` (`BF`, `RsF`) narrow by `excludeBookingId`, as `findSlots`' do. */
 export interface FindFirstSlotAction<
   F extends Form,
   S extends AnySchema,
@@ -57,12 +64,16 @@ export interface FindFirstSlotAction<
   Rs extends Violation<string, unknown>,
   LB = never,
   LRs = never,
+  BF = never,
+  RsF = never,
 > {
   <const X extends readonly B["policy"][] | undefined = undefined>(
-    params: FirstSearchParams<S, X> & { readonly excludeBookingId?: undefined }
+    params: FirstSearchParams<S, X> &
+      NewSearchFields<S, BF> & { readonly excludeBookingId?: undefined }
   ): Run<F, FirstSlot<S, B, X>, FindSlotsError | LB, never>;
   <const X extends readonly Rs["policy"][] | undefined = undefined>(
-    params: FirstSearchParams<S, X> & { readonly excludeBookingId: BookingId }
+    params: FirstSearchParams<S, X> &
+      MoveSearchFields<S, RsF> & { readonly excludeBookingId: BookingId }
   ): Run<F, FirstSlot<S, Rs, X>, FindSlotsError | LRs, never>;
 }
 
@@ -109,7 +120,7 @@ function checkSharedBudget(
  */
 export function findFirstSlot<S extends AnySchema, Tx>(
   ctx: ActionContext<S, Tx>,
-  params: FindFirstSlotParams<S> & UnparsedRelax
+  params: FindFirstSlotParams<S> & UnparsedRelax & UnparsedFields
 ): Effect.Effect<
   Slot<S, Violation<string, unknown>> | null,
   FindSlotsError | PolicyLoadError
@@ -123,7 +134,10 @@ export function findFirstSlot<S extends AnySchema, Tx>(
   const from = floorMs(search.from);
   const to = floorMs(search.to);
   const target = search.excludeBookingId === undefined ? "book" : "reschedule";
-  const relaxed = parseRelax(applicable(ctx, target), target, params);
+  const policies = applicable(ctx, target);
+  const relaxed = parseRelax(policies, target, params);
+  // Read once, so every Resource is searched with the same values.
+  const fields = searchFields(ctx.schema, params);
   const searchIssues = checkSearch({ ...search, from, to });
 
   // Every issue, the summed budget's too, before any Adapter call (Invariant 5); each findSlots then rechecks its own, as it walks the Grid, and what a `duration` function returns.
@@ -131,6 +145,12 @@ export function findFirstSlot<S extends AnySchema, Tx>(
     [
       ...searchIssues,
       ...(relaxed.ok ? [] : relaxed.error.issues),
+      ...checkRequiredFields(
+        ctx.schema,
+        policies,
+        fields,
+        target === "book" ? "issue" : "stored"
+      ),
       ...(searchIssues.length === 0
         ? checkSharedBudget(resourceIds.length, { ...search, from, to })
         : []),
@@ -143,7 +163,7 @@ export function findFirstSlot<S extends AnySchema, Tx>(
   }
 
   const runs = resourceIds.map((resourceId) =>
-    findSlots(ctx, { ...params, resourceId })
+    findSlots(ctx, { ...params, fields, resourceId })
   );
 
   return Effect.all(runs, { concurrency: MAX_CONCURRENT_RESOURCES }).pipe(

@@ -231,7 +231,9 @@ export function transition<S extends AnySchema, Tx, R = never>(
             now,
             to,
           } as TransitionCandidate<S>,
-          relax ?? []
+          relax ?? [],
+          // `requiresFields` can't be on a Policy for this target.
+          {}
         );
 
         const updated = yield* locked.updateBooking({
