@@ -40,3 +40,7 @@ We adopt the hybrid model:
 Why: an ORM-free `defineSchema` can only name the target as strings, which get no autocomplete and no type check, and Drizzle can only build a foreign key from a column object. The builder argument is checked against the developer's own tables and against `idType`, follows a renamed table, and is the form ORM users already write. Nothing outside the builders reads the link: the Framework reports a broken link as an `AdapterError` either way, the in-memory Adapter has no foreign keys, and custom Adapters manage their own tables.
 
 Cost: the link is declared per ORM (Prisma uses its own relation syntax) and, in Drizzle, once per table builder.
+
+## Amendment (2026-12-28): app-owned Prisma models
+
+The guarantee that columns and types cannot drift applies only to generated models. Prisma allows one model per table, so `prismaSchema` lets the app keep its own compatible model with `omit`. The Adapter still reads and writes that table. The developer must keep its mapped columns and types in sync with `defineSchema` and maintain its constraints and migrations.

@@ -1,13 +1,23 @@
 import type { ColumnKind } from "../schema/column.js";
 import type { AnySchema } from "../schema/define-schema.js";
+import type { TableNamesOf } from "../schema/table.js";
 import { prismaTables } from "./tables.js";
 import type { FastiColumn, FastiTable } from "./tables.js";
 
-/** Options of {@link prismaSchema}. */
-export interface PrismaSchemaOptions {
+/**
+ * Options of {@link prismaSchema}.
+ *
+ * @typeParam K - The logical table names `omit` accepts.
+ */
+export interface PrismaSchemaOptions<K extends string = "booking"> {
+  /**
+   * Tables your own `.prisma` files declare, by logical name: `"booking"` or a Plugin table's name. No model is
+   * written for them. fasti still reads and writes them, so your models must have the columns it expects.
+   */
+  readonly omit?: readonly K[];
   /**
    * Your Resource model and its key field, as named in your `.prisma` files, e.g. `{ model: "Staff", field: "id" }`,
-   * for a foreign key with `ON DELETE RESTRICT` from every fasti table's Resource id. Your model needs no new field.
+   * for a foreign key with `ON DELETE RESTRICT` from every generated table's Resource id. Your model needs no new field.
    * The field's type must be the Resource id's exactly: `Int4` for `column.integer()`, `String` for `column.text()`,
    * `Uuid` for `column.uuid()`; Prisma doesn't check it. Without it there is no foreign key.
    */
@@ -85,17 +95,29 @@ function modelBlock(
  */
 export function renderPrismaSchema(
   schema: AnySchema,
-  { references }: PrismaSchemaOptions,
+  { omit = [], references }: PrismaSchemaOptions<string>,
   prefix: string
 ): string {
+  const tables = prismaTables(schema);
+
+  for (const key of omit) {
+    if (!tables.some((t) => t.key === key)) {
+      throw new Error(
+        `prismaSchema: \`omit\` names "${key}", which isn't a table of the schema; use ${tables.map((t) => `"${t.key}"`).join(", ")}.`
+      );
+    }
+  }
+
   // Model names come from logical table names only: a rename in `names` is then a `@@map` change, which Prisma plans as a RENAME.
-  const models = prismaTables(schema).map((t) =>
-    modelBlock(
-      t,
-      `${prefix}${t.key.charAt(0).toUpperCase()}${t.key.slice(1)}`,
-      references
-    )
-  );
+  const models = tables
+    .filter((t) => !omit.includes(t.key))
+    .map((t) =>
+      modelBlock(
+        t,
+        `${prefix}${t.key.charAt(0).toUpperCase()}${t.key.slice(1)}`,
+        references
+      )
+    );
 
   return [
     // Prisma skips a file without this line once another file has it.
@@ -109,15 +131,17 @@ export function renderPrismaSchema(
 
 /**
  * The fasti tables of `schema` as a Prisma 8 schema (`.prisma`) file: the Booking model and one per Plugin table,
- * with your physical table and column names. Write it to `fasti.prisma` from `prisma.config.ts`, beside your own
- * `.prisma` files, and point `contract.path` at a glob of them. Pass `{ references: { model: "Staff", field: "id" } }`
- * for a foreign key to your Resource model.
+ * except those in `omit`, with your physical table and column names. Write it to `fasti.prisma` from
+ * `prisma.config.ts`, beside your own `.prisma` files, and point `contract.path` at a glob of them. Pass
+ * `{ references: { model: "Staff", field: "id" } }` for a foreign key to your Resource model, and
+ * `{ omit: ["booking"] }` to keep your own model of a table.
  *
+ * @typeParam S - The schema whose installed Plugins determine which Plugin table names `omit` accepts.
  * @returns The file's text.
  */
-export function prismaSchema(
-  schema: AnySchema,
-  options: PrismaSchemaOptions = {}
+export function prismaSchema<S extends AnySchema>(
+  schema: S,
+  options: PrismaSchemaOptions<"booking" | TableNamesOf<S["plugins"]>> = {}
 ): string {
   return renderPrismaSchema(schema, options, "Fasti");
 }

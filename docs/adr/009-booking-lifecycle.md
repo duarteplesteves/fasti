@@ -58,3 +58,7 @@ Building `transition`, `reschedule` and developer Statuses (#98) settled four de
   - `TransitionNotDeclared { id, from, to }`: no declared edge from the stored Status to `to`. In practice it is reached through `cancel`; `transition` checks its `from → to` pair before reading, as `InvalidParams` at `["to"]`.
 - **Where `availability` applies.** To `book` and `reschedule`, the Actions that choose a time; not to `transition` or `cancel`. Moving into a blocking Status from a non-blocking one re-checks overlap only. Policies on Transition edges arrive with the policies milestone.
 - **Booking into a non-blocking initial Status** skips the overlap check, but `availability` still applies.
+
+## Amendment (2026-12-28): the Status check on an app-owned Prisma model
+
+Only generated Booking models get the Status `CHECK` automatically. When the app [keeps its own Booking model](../guides/databases.md#keep-your-own-model), the developer maintains the `CHECK` and the Postgres backstop. Flipping `blocking` without changing the model may produce no Prisma migration, but the backstop must still cover exactly the blocking stored values.

@@ -50,3 +50,7 @@ The suite does not assert that `makeAdapter` supplies at least N connections. No
 ## Amendment (2026-11-23): Nub replaces Bun as the package manager
 
 Nub installs and runs scripts (`nub install`, `nub run test`); the lockfile is `nub.lock`, converted from `bun.lock`. `.npmrc` sets `node-linker=hoisted`: under Nub's default isolated layout, `tsc` can't name Prisma's transitive types in emitted declarations (TS2883). Bun stays in the unit-test matrix as a runtime fasti supports, not as tooling.
+
+## Amendment (2026-12-28): a second Prisma test that needs Postgres
+
+`src/prisma/backstop-step.test.ts` is no longer the only other test in the `conformance` project. `src/prisma/app-owned.test.ts` runs the scheduler on a contract where the app declares the Booking model itself and `prismaSchema` generates the rest (`omit`). It checks that the app's own column survives fasti's writes, which the Conformance Suite can't: its tables hold only fasti's columns.
