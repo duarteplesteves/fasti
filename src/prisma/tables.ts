@@ -25,6 +25,8 @@ export interface FastiTable {
   readonly id: { readonly column: string; readonly generated: boolean };
   /** `resourceId`, then `start` and `end` when timed, then Status (Booking), then its fields or columns. */
   readonly columns: readonly FastiColumn[];
+  /** Whether it has `start` and `end`: Booking, and a timed Plugin table. */
+  readonly timed: boolean;
   /** Its one index: the Resource id, then the range on a timed table. */
   readonly index: { readonly fields: readonly string[]; readonly map: string };
   /** Booking only: the Status `CHECK`. */
@@ -115,6 +117,7 @@ export function prismaTables(schema: AnySchema): readonly FastiTable[] {
       },
       key: "booking",
       table: booking,
+      timed: true,
     },
   ];
 
@@ -161,6 +164,7 @@ export function prismaTables(schema: AnySchema): readonly FastiTable[] {
         : { fields: ["resourceId"], map: `${table}_resource_idx` },
       key,
       table,
+      timed,
     });
   }
 

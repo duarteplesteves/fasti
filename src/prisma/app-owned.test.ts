@@ -10,7 +10,13 @@ import { backstopSql } from "../schema/backstop-sql.js";
 import { column } from "../schema/column.js";
 import { defineSchema } from "../schema/define-schema.js";
 import { postgresUrl } from "../test-utils/postgres.js";
-import { prismaTestDatabase, pslContract } from "../test-utils/prisma.js";
+import {
+  DATE,
+  prismaTestDatabase,
+  pslContract,
+  TEMPORAL,
+  withInstants,
+} from "../test-utils/prisma.js";
 import { unwrap } from "../test-utils/results.js";
 import { prismaAdapter } from "./prisma-adapter.js";
 import { prismaSchema } from "./prisma-schema.js";
@@ -37,12 +43,6 @@ const schema = defineSchema({
   plugins: [blocks({ fields: {} })],
   resource: { idType: column.uuid() },
 });
-
-/** An instant column Prisma reads as `Temporal.Instant`, as `prismaSchema` declares it. */
-const TEMPORAL = "DateTime(as: temporal, precision: 3)";
-
-/** An instant column Prisma reads as `Date`: Prisma's default. */
-const DATE = "DateTime";
 
 /** The app's own Booking model, its instants of type `instant`, with a column fasti doesn't know. */
 function app(instant: string): string {
@@ -122,10 +122,13 @@ async function openDatabase(booking: string, block: string) {
     lisbon.toString(),
     await pslContract({
       "app.prisma": app(booking),
-      "fasti.prisma": prismaSchema(schema, {
-        omit: ["booking"],
-        references: { field: "id", model: "Staff" },
-      }).replaceAll(TEMPORAL, block),
+      "fasti.prisma": withInstants(
+        prismaSchema(schema, {
+          omit: ["booking"],
+          references: { field: "id", model: "Staff" },
+        }),
+        () => block
+      ),
     })
   );
 }

@@ -6,7 +6,12 @@ import { defineSchema } from "../schema/define-schema.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { statusCodec } from "../schema/status-codec.js";
 import { recordsSchema } from "../test-utils/conformance-schemas.js";
-import { pslContract, requiredCapabilities } from "../test-utils/prisma.js";
+import {
+  DATE,
+  pslContract,
+  requiredCapabilities,
+  withInstants,
+} from "../test-utils/prisma.js";
 import {
   decodeBooking,
   decodeStored,
@@ -171,9 +176,9 @@ describe.each([
 describe("a Plugin table with a column of every kind", () => {
   it("converts only the instants", async () => {
     const contract = await pslContract({
-      "fasti.prisma": renderPrismaSchema(recordsSchema, {}, "R").replaceAll(
-        "DateTime(as: temporal, precision: 3)",
-        "DateTime"
+      "fasti.prisma": withInstants(
+        renderPrismaSchema(recordsSchema, {}, "R"),
+        () => DATE
       ),
     });
 

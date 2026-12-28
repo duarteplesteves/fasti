@@ -17,6 +17,29 @@ import type { FreshDatabase } from "./postgres.js";
 /** What every test contract requires: the newest Postgres, and transactions. */
 export const requiredCapabilities = [...postgres18, ...postgresDriver] as const;
 
+/** An instant column Prisma reads as `Temporal.Instant`, as `prismaSchema` declares it. */
+export const TEMPORAL = "DateTime(as: temporal, precision: 3)";
+
+/** An instant column Prisma reads as `Date`: Prisma's default. */
+export const DATE = "DateTime";
+
+/**
+ * A `.prisma` file from `prismaSchema` with its instant columns' types replaced: `typeAt` gives the type of each, by position.
+ * Throws when the file has none, so a change to the generated type can't leave a test on Temporal unnoticed.
+ */
+export function withInstants(
+  file: string,
+  typeAt: (index: number) => string
+): string {
+  const [head = "", ...rest] = file.split(TEMPORAL);
+
+  if (rest.length === 0) {
+    throw new Error(`withInstants: no ${TEMPORAL} column in the file`);
+  }
+
+  return rest.reduce((text, part, i) => text + typeAt(i) + part, head);
+}
+
 /** A contract the Postgres client accepts. */
 type AnyContract = Parameters<typeof postgres>[0]["contract"];
 

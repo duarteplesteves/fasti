@@ -34,9 +34,12 @@ import {
 } from "../test-utils/conformance-schemas.js";
 import { postgresUrl } from "../test-utils/postgres.js";
 import {
+  DATE,
   prismaTestDatabase,
   pslContract,
   requiredCapabilities,
+  TEMPORAL,
+  withInstants,
 } from "../test-utils/prisma.js";
 import { issuePaths, unwrap } from "../test-utils/results.js";
 import { conformanceCases, runCase, testAdapter } from "../testing/index.js";
@@ -115,40 +118,56 @@ async function pslSource(): Promise<typeof contract> {
 async function dateSource(
   which: "all" | "alternate"
 ): Promise<typeof contract> {
-  const files = Object.entries(pslFiles()).map(([name, text]) => {
-    let seen = 0;
+  const { "app.prisma": app, ...generated } = pslFiles();
 
-    const dated = text.replaceAll(
-      "DateTime(as: temporal, precision: 3)",
-      (temporal) => {
-        seen += 1;
+  const dated = Object.entries(generated).map(
+    ([name, text]) =>
+      [
+        name,
+        withInstants(text, (i) =>
+          which === "alternate" && i % 2 === 1 ? TEMPORAL : DATE
+        ),
+      ] as const
+  );
 
-        return which === "alternate" && seen % 2 === 0 ? temporal : "DateTime";
-      }
-    );
-
-    return [name, dated] as const;
+  const psl = await pslContract({
+    "app.prisma": app,
+    ...Object.fromEntries(dated),
   });
-
-  const psl = await pslContract(Object.fromEntries(files));
 
   // SAFETY: `contract` but for the instants' codecs, which only the Adapter meets: the tests that write rows themselves run on Temporal sources.
   return psl as typeof contract;
 }
 
+/** What Prisma reads a contract source's instant columns as. */
+type Instants = "Temporal" | "Date" | "mixed";
+
+/** A contract source the suite runs on. */
+interface Source {
+  readonly name: string;
+  readonly instants: Instants;
+  readonly load: () => Promise<typeof contract>;
+}
+
 /** The contract sources the suite runs on. */
-const sources = [
-  { load: async () => await Promise.resolve(contract), name: "TypeScript" },
-  { load: pslSource, name: ".prisma" },
-  { load: async () => await dateSource("all"), name: "Date" },
+const sources: readonly Source[] = [
   {
+    instants: "Temporal",
+    load: async () => await Promise.resolve(contract),
+    name: "TypeScript",
+  },
+  { instants: "Temporal", load: pslSource, name: ".prisma" },
+  {
+    instants: "Date",
+    load: async () => await dateSource("all"),
+    name: "Date",
+  },
+  {
+    instants: "mixed",
     load: async () => await dateSource("alternate"),
     name: "mixed Date and Temporal",
   },
-] as const;
-
-/** The name of a contract source. */
-type SourceName = (typeof sources)[number]["name"];
+];
 
 let database: Awaited<ReturnType<typeof prismaTestDatabase<typeof contract>>>;
 
@@ -385,7 +404,7 @@ function suite<S extends AnySchema>(
 }
 
 /** The Prisma Adapter's own tests, on the database the spike's contract built. */
-function adapterTests(source: SourceName): void {
+function adapterTests(instants: Instants): void {
   describe(prismaAdapter, () => {
     suite(textIdSchema, textIdResources);
     suite(uuidIdSchema, uuidIdResources);
@@ -540,7 +559,7 @@ function adapterTests(source: SourceName): void {
     );
 
     // Its rows hold Temporal instants, past the Adapter.
-    it.runIf(source === "TypeScript" || source === ".prisma")(
+    it.runIf(instants === "Temporal")(
       "an overlap the backstop refuses names fasti's constraint on Prisma's error",
       async () => {
         await truncate(textIdSchema);
@@ -918,7 +937,7 @@ function adapterTests(source: SourceName): void {
 
 describe.skipIf(url === undefined).each(sources)(
   "Prisma on Postgres ($name contract)",
-  ({ load, name }) => {
+  ({ instants, load, name }) => {
     beforeAll(async () => {
       // SAFETY: skipIf leaves this block unrun when url is undefined.
       database = await prismaTestDatabase(url ?? "", await load());
@@ -1069,6 +1088,6 @@ describe.skipIf(url === undefined).each(sources)(
       }
     );
 
-    adapterTests(name);
+    adapterTests(instants);
   }
 );

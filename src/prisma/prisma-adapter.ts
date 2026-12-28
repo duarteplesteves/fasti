@@ -241,17 +241,17 @@ async function compareAndSet(
  */
 function recordReads<S extends AnySchema>(
   q: Queryable,
-  pluginTable: (table: string) => PhysicalTable
+  tableNamed: (table: string) => PhysicalTable
 ): RecordReads<S> {
   return {
     getRecord: async (table, id) => {
-      const t = pluginTable(table);
+      const t = tableNamed(table);
       const row = await query("getRecord", async () => await byId(q, t, id));
 
       return row === undefined ? null : decodeStored(t, row);
     },
     listRecords: async (table, { overlapping: range, resourceId }) => {
-      const t = pluginTable(table);
+      const t = tableNamed(table);
 
       const rows = await query("listRecords", async () => {
         if (t.timed && range !== undefined) {
@@ -288,11 +288,11 @@ function recordReads<S extends AnySchema>(
  */
 function recordWrites<S extends AnySchema>(
   tx: Queryable,
-  pluginTable: (table: string) => PhysicalTable
+  tableNamed: (table: string) => PhysicalTable
 ): RecordWrites<S> {
   return {
     deleteRecord: async (table, id) => {
-      const t = pluginTable(table);
+      const t = tableNamed(table);
 
       const deleted = await query("deleteRecord", async () => {
         const plan = tableOf(tx, t.name)
@@ -309,7 +309,7 @@ function recordWrites<S extends AnySchema>(
         : { ok: false, reason: "missing" };
     },
     insertRecord: async (table, record) => {
-      const t = pluginTable(table);
+      const t = tableNamed(table);
 
       await query("insertRecord", async () => {
         await tx.execute(
@@ -320,7 +320,7 @@ function recordWrites<S extends AnySchema>(
       });
     },
     replaceRecords: async (table, { records, resourceId }) => {
-      const t = pluginTable(table);
+      const t = tableNamed(table);
 
       await query("replaceRecords", async () => {
         const builder = tableOf(tx, t.name);
@@ -342,7 +342,7 @@ function recordWrites<S extends AnySchema>(
       });
     },
     updateRecord: async (table, { changes, expected }) => {
-      const t = pluginTable(table);
+      const t = tableNamed(table);
 
       const updated = await query(
         "updateRecord",
