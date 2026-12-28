@@ -168,7 +168,7 @@ export function findSlots<S extends AnySchema, Tx>(
       ctx.schema,
       policies,
       values,
-      target === "book" ? "issue" : "stored"
+      target
     );
 
     const candidates = searchCandidates({
@@ -179,26 +179,30 @@ export function findSlots<S extends AnySchema, Tx>(
       to,
     });
 
-    const otherIssues = [
-      ...(relaxed.ok ? [] : relaxed.error.issues),
-      ...fieldIssues,
-    ];
-
     // Checked before any Adapter call (Invariant 5), and inside the Effect, so a throw in `duration` is a defect in both forms.
     if (!candidates.ok) {
       return yield* Effect.fail<InvalidParams>({
         _tag: "InvalidParams",
-        issues: [...candidates.error.issues, ...otherIssues],
+        issues: [
+          ...candidates.error.issues,
+          ...(relaxed.ok ? [] : relaxed.error.issues),
+          ...fieldIssues,
+        ],
       });
     }
 
-    const others = checked(otherIssues, () => null);
-
-    if (!others.ok) {
-      return yield* Effect.fail(others.error);
+    if (!relaxed.ok) {
+      return yield* Effect.fail<InvalidParams>({
+        _tag: "InvalidParams",
+        issues: [...relaxed.error.issues, ...fieldIssues],
+      });
     }
 
-    const relax = (relaxed.ok ? relaxed.value : undefined) ?? [];
+    const checkedFields = checked(fieldIssues, () => null);
+
+    if (!checkedFields.ok) {
+      return yield* Effect.fail(checkedFields.error);
+    }
 
     const { longest, ranges } = candidates.value;
 
@@ -267,7 +271,7 @@ export function findSlots<S extends AnySchema, Tx>(
         previous === null
           ? { ...span, action: "book", now }
           : { ...span, action: "reschedule", now, previous },
-        relax
+        relaxed.value ?? []
       );
 
       return violations.length > 0

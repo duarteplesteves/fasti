@@ -639,6 +639,10 @@ describe("Effect-native Hooks and Policies", () => {
         s.findSlots({ ...search, fields: { customerId: "A" } }),
         // @ts-expect-error -- fields is missing.
         s.findFirstSlot(first),
+        // @ts-expect-error -- relaxed Policies still need theirs.
+        s.findSlots({ ...search, relax: ["direct", "noLoader", "built"] }),
+        // @ts-expect-error -- a wrong value.
+        s.findSlots({ ...search, fields: { customerId: 1, notes: null } }),
         // @ts-expect-error -- reschedule's Policies don't need notes.
         s.findSlots({ ...move, fields: { notes: null } }),
       ];
@@ -646,7 +650,8 @@ describe("Effect-native Hooks and Policies", () => {
 
     expectTypeOf(untypable).toBeFunction();
 
-    const customers = ["A", "B", "broken"] as const;
+    // "B" last: its Booking takes the slot.
+    const customers = ["A", "broken", "B"] as const;
 
     const exit = await Effect.runPromiseExit(
       Fielded.use((s) =>
@@ -678,7 +683,7 @@ describe("Effect-native Hooks and Policies", () => {
     );
 
     assert(Exit.isSuccess(exit), "expected each call's own Exit");
-    const [a, b, broken] = exit.value;
+    const [a, broken, b] = exit.value;
 
     const failed = Exit.fail({
       _tag: "PolicyLoadError",
@@ -699,11 +704,10 @@ describe("Effect-native Hooks and Policies", () => {
       found: { value: [{ resourceId: room }] },
       written: { value: { customerId: "B" } },
     });
-    // Its slot is taken by now, and the overlap check comes before the Policies.
-    expect(broken).toMatchObject({
+    expect(broken).toStrictEqual({
       first: failed,
       found: failed,
-      written: Exit.fail({ _tag: "SlotConflict" }),
+      written: failed,
     });
     expect(new Set(seen.map((f) => JSON.stringify(f)))).toStrictEqual(
       new Set(['{"notes":null}', '{"customerId":"A"}', '{"customerId":"B"}'])

@@ -145,12 +145,7 @@ export function findFirstSlot<S extends AnySchema, Tx>(
     [
       ...searchIssues,
       ...(relaxed.ok ? [] : relaxed.error.issues),
-      ...checkRequiredFields(
-        ctx.schema,
-        policies,
-        fields,
-        target === "book" ? "issue" : "stored"
-      ),
+      ...checkRequiredFields(ctx.schema, policies, fields, target),
       ...(searchIssues.length === 0
         ? checkSharedBudget(resourceIds.length, { ...search, from, to })
         : []),

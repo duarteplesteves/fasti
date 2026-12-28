@@ -263,14 +263,14 @@ const kinds: Readonly<
 /**
  * Check `values` for the Developer Fields `policies` require, relaxed ones included, before any Adapter call. Messages never carry a value.
  *
- * @param missing - What a required name absent from `values` is: an issue, or `stored` when the Booking has it.
+ * @param target - On `book` every required field must be in `values`; on `reschedule` the stored Booking has the ones left out.
  * @returns One issue at `["fields", name]` per field that is missing or has the wrong type.
  */
 export function checkRequiredFields<S extends AnySchema>(
   schema: S,
   policies: readonly RunnablePolicy<S>[],
-  values: Readonly<Record<string, FieldValue>>,
-  missing: "issue" | "stored"
+  values: Values,
+  target: "book" | "reschedule"
 ): Issue[] {
   const names = new Set(policies.flatMap((p) => p.requiresFields));
 
@@ -279,7 +279,7 @@ export function checkRequiredFields<S extends AnySchema>(
     const value = values[name];
 
     if (value === undefined) {
-      return missing === "stored"
+      return target === "reschedule"
         ? []
         : [
             {

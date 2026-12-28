@@ -147,7 +147,7 @@ export function book<S extends AnySchema, Tx, R = never>(
   );
 
   const checkedFields = checked(
-    checkRequiredFields(ctx.schema, policies, values, "issue"),
+    checkRequiredFields(ctx.schema, policies, values, "book"),
     () => null
   );
 

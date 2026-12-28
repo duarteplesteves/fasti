@@ -118,8 +118,7 @@ export function cancel<S extends AnySchema, Tx, R = never>(
           policies,
           { action: "cancel", booking, now },
           relax ?? [],
-          // `requiresFields` can't be on a Policy for this target.
-          {}
+          booking
         );
 
         const updated = yield* locked.updateBooking({

@@ -799,6 +799,40 @@ describe("moves", () => {
     expect(moved.customerId).toBe("B");
   });
 
+  it("judges the Booking's own time and a floored Instant patch as the write does", async () => {
+    const { booking, scheduler } = await booked("B");
+    const remindAt = Temporal.Instant.from("2030-06-02T09:00:00.123456789Z");
+    const fields = { remindAt };
+    const relax = ["bareMove"] as const;
+
+    const [own] = unwrap(
+      await scheduler.findSlots({
+        ...search,
+        excludeBookingId: booking.id,
+        fields,
+        relax,
+      })
+    );
+
+    const moved = unwrap(
+      await scheduler.reschedule({
+        end: slot.end,
+        fields,
+        id: booking.id,
+        relax,
+        start: slot.start,
+      })
+    );
+
+    const floored = Temporal.Instant.from("2030-06-02T09:00:00.123Z");
+
+    expect(own?.waived).toStrictEqual([
+      { detail: { notes: null, remindAt: floored }, policy: "bareMove" },
+    ]);
+    expect(moved.waived).toStrictEqual(own?.waived);
+    expect(moved.remindAt).toStrictEqual(floored);
+  });
+
   it("judges the row each retry reads afresh", async () => {
     const { adapter: inner, booking } = await booked("A");
     const seen: string[] = [];

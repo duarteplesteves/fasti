@@ -323,8 +323,11 @@ export interface DefinePolicyParams<
 
 /** {@link DefinePolicyParams}, erased. */
 export interface ErasedPolicyParams {
+  /** Unique per scheduler. */
   readonly name: string;
+  /** The Actions and declared Transition edges that run it. */
   readonly appliesTo: readonly PolicyTarget<AnySchema>[];
+  /** The Developer Fields it requires; none when left out. */
   readonly requiresFields?: readonly string[];
 }
 

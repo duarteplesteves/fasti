@@ -111,7 +111,7 @@ export function reschedule<S extends AnySchema, Tx, R = never>(
   const relax = relaxed.value;
 
   const checkedFields = checked(
-    checkRequiredFields(ctx.schema, policies, patch, "stored"),
+    checkRequiredFields(ctx.schema, policies, patch, "reschedule"),
     () => null
   );
 
