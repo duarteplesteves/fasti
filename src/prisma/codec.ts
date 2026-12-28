@@ -1,82 +1,133 @@
 import { decodeValue, encodeValue } from "../adapter/column-value.js";
+import type { ColumnValue } from "../adapter/column-value.js";
 import type { StoredRecord, StoredValue } from "../adapter/contract.js";
 import type { BookingChanges, BookingRecord } from "../adapter/records.js";
-import type { Json } from "../schema/column.js";
+import type { ColumnKind } from "../schema/column.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { StatusCodec } from "../schema/status-codec.js";
-import type { TableDef } from "../schema/table.js";
+import { prismaTables } from "./tables.js";
 
 /** A value as the contract's codecs read and write it: Instants stay `Temporal.Instant` (`DateTime(as: temporal)`). */
-export type PrismaValue = Temporal.Instant | Json;
+export type PrismaValue = ColumnValue;
 
 /** A row of a fasti table, keyed by physical column name, as the SQL builder reads and writes it. */
 export type PrismaRow = Readonly<Record<string, PrismaValue>>;
 
-/** Logical column name → physical column name, as `schema.names.columns.*` holds them. */
-export type ColumnNames = Readonly<Record<string, string>>;
+/** A column of a fasti table. */
+interface PhysicalColumn {
+  /** The physical column name. */
+  readonly name: string;
+  readonly kind: ColumnKind;
+}
+
+/** A fasti table, as the Adapter addresses it. */
+export interface PhysicalTable {
+  /** The physical table name. */
+  readonly name: string;
+  /** Its columns by logical name, `id` included. */
+  readonly columns: Readonly<Partial<Record<string, PhysicalColumn>>>;
+  /** Whether it has `start` and `end`. */
+  readonly timed: boolean;
+}
+
+/**
+ * The fasti tables of `schema`, by logical name: `booking`, and each Plugin table.
+ *
+ * @returns The tables.
+ */
+export function physicalTables(
+  schema: AnySchema
+): ReadonlyMap<string, PhysicalTable> {
+  return new Map(
+    prismaTables(schema).map(({ columns, id, index, key, table }) => [
+      key,
+      {
+        columns: Object.fromEntries(
+          [
+            { column: id.column, field: "id", kind: "uuid" } as const,
+            ...columns,
+          ].map(({ column, field, kind }) => [field, { kind, name: column }])
+        ),
+        name: table,
+        timed: index.fields.includes("start"),
+      },
+    ])
+  );
+}
+
+/**
+ * Logical column `key` of `t`.
+ *
+ * @returns The column; throws when `t` has none.
+ */
+function columnOf(t: PhysicalTable, key: string): PhysicalColumn {
+  const column = t.columns[key];
+
+  if (column === undefined) {
+    throw new Error(`prismaAdapter: no column "${key}"`);
+  }
+
+  return column;
+}
 
 /**
  * The physical name of logical column `key`.
  *
- * @returns The physical name, or `key` when it has none.
+ * @returns The physical name; throws when `t` has no such column.
  */
-export function physical(names: ColumnNames, key: string): string {
-  const name = names[key];
-
-  if (name === undefined) {
-    throw new Error(`prismaAdapter: no column "${key}"`);
-  }
-
-  return name;
+export function physical(t: PhysicalTable, key: string): string {
+  return columnOf(t, key).name;
 }
 
 /**
- * Record → row: logical keys become physical column names, values as they are.
+ * Record → row, column by column, logical keys to physical names.
  * Keys left `undefined` (an update's changes leave them out) are dropped, giving a partial row.
  *
  * @returns The row.
  */
-export function encodeRecord<S extends AnySchema>(
-  names: ColumnNames,
-  record: BookingRecord<S> | BookingChanges<S>
+export function encodeStored(
+  t: PhysicalTable,
+  record: Readonly<Record<string, StoredValue | undefined>>
 ): PrismaRow {
   return Object.fromEntries(
-    // SAFETY: Booking records hold only PrismaValues; TS can't resolve a generic S's fields to them.
-    Object.entries(record as Readonly<Record<string, PrismaValue | undefined>>)
-      .filter((entry): entry is [string, PrismaValue] => entry[1] !== undefined)
-      .map(([key, value]) => [physical(names, key), value])
+    Object.entries(record)
+      .filter((entry): entry is [string, StoredValue] => entry[1] !== undefined)
+      .map(([key, value]) => [physical(t, key), encodeValue(value)])
   );
 }
 
 /**
- * Row → record values: physical column names become logical keys.
+ * Row → record, column by column, physical names to logical keys.
  *
- * @returns The record values, by logical key.
+ * @returns The record.
  */
-function decodeRecord(
-  names: ColumnNames,
-  row: PrismaRow
-): Readonly<Record<string, PrismaValue>> {
+export function decodeStored(t: PhysicalTable, row: PrismaRow): StoredRecord {
+  // SAFETY: the row holds every column of `t`, `id` included, each of its declared kind.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- decoding a database row.
   return Object.fromEntries(
-    Object.entries(names).map(([key, name]) => [key, row[name] ?? null])
-  );
+    Object.keys(t.columns).map((key) => {
+      const { kind, name } = columnOf(t, key);
+
+      return [key, decodeValue(kind, row[name] ?? null)];
+    })
+  ) as StoredRecord;
 }
 
 /**
- * Booking record → row: {@link encodeRecord}, and the Status its stored value.
+ * Booking record → row: {@link encodeStored}, and the Status its stored value.
  *
  * @returns The row.
  */
 export function encodeBooking<S extends AnySchema>(
   codec: StatusCodec<string>,
-  names: ColumnNames,
+  t: PhysicalTable,
   record: BookingRecord<S> | BookingChanges<S>
 ): PrismaRow {
-  const row = encodeRecord(names, record);
+  const row = encodeStored(t, record);
 
   return record.status === undefined
     ? row
-    : { ...row, [physical(names, "status")]: codec.toStored(record.status) };
+    : { ...row, [physical(t, "status")]: codec.toStored(record.status) };
 }
 
 /**
@@ -86,10 +137,10 @@ export function encodeBooking<S extends AnySchema>(
  */
 export function decodeBooking<S extends AnySchema>(
   codec: StatusCodec<string>,
-  names: ColumnNames,
+  t: PhysicalTable,
   row: PrismaRow
 ): BookingRecord<S> {
-  const stored = row[physical(names, "status")];
+  const stored = row[physical(t, "status")];
 
   const known = codec.allStored.find((s) => s === stored);
   const status = known === undefined ? undefined : codec.fromStored(known);
@@ -100,44 +151,7 @@ export function decodeBooking<S extends AnySchema>(
     );
   }
 
-  // SAFETY: the row comes from the Booking model of prismaModels(schema): one column per record key, of the declared kind.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- decoding a database row.
-  return { ...decodeRecord(names, row), status } as BookingRecord<S>;
-}
-
-/**
- * Plugin record → row, column by column, logical keys to physical names; works on a partial record (an update's changes) too.
- *
- * @returns The row.
- */
-export function encodeStored(
-  names: ColumnNames,
-  record: Readonly<Record<string, StoredValue>>
-): PrismaRow {
-  return Object.fromEntries(
-    Object.entries(record).map(([key, value]) => [
-      physical(names, key),
-      encodeValue(value),
-    ])
-  );
-}
-
-/**
- * Row → Plugin record of `table`, column by column, physical names to logical keys.
- *
- * @returns The Plugin record.
- */
-export function decodeStored(
-  table: TableDef,
-  names: ColumnNames,
-  row: PrismaRow
-): StoredRecord {
-  // SAFETY: the row comes from the model prismaModels builds for `table`: `id`, `resourceId`, and one column per declared one, of its kind.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- decoding a database row.
-  return Object.fromEntries(
-    Object.entries(names).map(([key, name]) => [
-      key,
-      decodeValue(table.columns[key]?.type.kind, row[name] ?? null),
-    ])
-  ) as StoredRecord;
+  // SAFETY: the row comes from the Booking model: one column per record key, of the declared kind.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- decoding a database row.
+  return { ...decodeStored(t, row), status } as unknown as BookingRecord<S>;
 }

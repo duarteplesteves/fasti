@@ -14,16 +14,15 @@ import { retryTransient } from "../adapter/retry.js";
 import { noOverlapConstraint } from "../schema/backstop-sql.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { statusCodec } from "../schema/status-codec.js";
-import { physicalColumns, physicalTable, tablesOf } from "../schema/table.js";
-import type { TableDef } from "../schema/table.js";
 import {
   decodeBooking,
   decodeStored,
   encodeBooking,
   encodeStored,
   physical,
+  physicalTables,
 } from "./codec.js";
-import type { ColumnNames, PrismaRow, PrismaValue } from "./codec.js";
+import type { PhysicalTable, PrismaRow, PrismaValue } from "./codec.js";
 
 // oxlint-disable-next-line typescript/no-explicit-any -- any client, whatever its contract and collections.
 type AnyPostgresClient = PostgresClient<any, any>;
@@ -155,10 +154,13 @@ async function rowsOf(q: Queryable, plan: Plan): Promise<readonly PrismaRow[]> {
   return (await q.query(plan)) as readonly PrismaRow[];
 }
 
-/** A fasti table: its physical name and its columns, logical → physical. */
-interface PhysicalTable {
-  readonly name: string;
-  readonly names: ColumnNames;
+/**
+ * Every column of `t`.
+ *
+ * @returns The physical names.
+ */
+function allColumns(t: PhysicalTable): string[] {
+  return Object.keys(t.columns).map((key) => physical(t, key));
 }
 
 /**
@@ -168,20 +170,20 @@ interface PhysicalTable {
  */
 async function overlapping<S extends AnySchema>(
   q: Queryable,
-  { name, names }: PhysicalTable,
+  t: PhysicalTable,
   { overlapping: { from, to }, resourceId }: ListBookingsQuery<S>
 ): Promise<readonly PrismaRow[]> {
-  const plan = tableOf(q, name)
-    .select(...Object.values(names))
+  const plan = tableOf(q, t.name)
+    .select(...allColumns(t))
     .where((f, fns) =>
       fns.and(
-        fns.eq(ref(f, physical(names, "resourceId")), resourceId),
-        fns.lt(ref(f, physical(names, "start")), to),
-        fns.gt(ref(f, physical(names, "end")), from)
+        fns.eq(ref(f, physical(t, "resourceId")), resourceId),
+        fns.lt(ref(f, physical(t, "start")), to),
+        fns.gt(ref(f, physical(t, "end")), from)
       )
     )
-    .orderBy(physical(names, "start"), { direction: "asc" })
-    .orderBy(physical(names, "id"), { direction: "asc" })
+    .orderBy(physical(t, "start"), { direction: "asc" })
+    .orderBy(physical(t, "id"), { direction: "asc" })
     .build();
 
   return await rowsOf(q, plan);
@@ -194,12 +196,12 @@ async function overlapping<S extends AnySchema>(
  */
 async function byId(
   q: Queryable,
-  { name, names }: PhysicalTable,
+  t: PhysicalTable,
   id: string
 ): Promise<PrismaRow | undefined> {
-  const plan = tableOf(q, name)
-    .select(...Object.values(names))
-    .where((f, fns) => fns.eq(ref(f, physical(names, "id")), id))
+  const plan = tableOf(q, t.name)
+    .select(...allColumns(t))
+    .where((f, fns) => fns.eq(ref(f, physical(t, "id")), id))
     .build();
 
   const [row] = await rowsOf(q, plan);
@@ -215,13 +217,13 @@ async function byId(
  */
 async function compareAndSet(
   q: Queryable,
-  { name, names }: PhysicalTable,
+  t: PhysicalTable,
   expected: PrismaRow,
   changes: PrismaRow
 ): Promise<boolean> {
-  const id = physical(names, "id");
+  const id = physical(t, "id");
 
-  const plan = tableOf(q, name)
+  const plan = tableOf(q, t.name)
     // `id` never changes; setting it keeps the SET non-empty when `changes` is.
     .update({ ...changes, [id]: expected[id] ?? null })
     .where((f, fns) =>
@@ -239,46 +241,6 @@ async function compareAndSet(
   return updated.length === 1;
 }
 
-/** A Plugin table: its definition and its physical table. */
-interface PluginTable {
-  readonly def: TableDef;
-  readonly t: PhysicalTable;
-}
-
-/**
- * The Plugin tables of `schema`, by logical name; `table` looks one up, and throws on a table no Plugin declares.
- *
- * @returns The lookup from a logical table name to its Plugin table.
- */
-function pluginTablesOf(schema: AnySchema): (table: string) => PluginTable {
-  const defs = tablesOf(schema.plugins);
-
-  return (table) => {
-    const def = defs[table];
-
-    if (def === undefined) {
-      throw new Error(`prismaAdapter: no Plugin table "${table}"`);
-    }
-
-    const names = physicalColumns(schema, table);
-
-    const columns = [
-      "id",
-      "resourceId",
-      ...(def.timed ? ["start", "end"] : []),
-      ...Object.keys(def.columns),
-    ];
-
-    return {
-      def,
-      t: {
-        name: physicalTable(schema, table),
-        names: Object.fromEntries(columns.map((c) => [c, names(c)])),
-      },
-    };
-  };
-}
-
 /**
  * The record reads over `q`.
  *
@@ -286,34 +248,34 @@ function pluginTablesOf(schema: AnySchema): (table: string) => PluginTable {
  */
 function recordReads<S extends AnySchema>(
   q: Queryable,
-  pluginTable: (table: string) => PluginTable
+  pluginTable: (table: string) => PhysicalTable
 ): RecordReads<S> {
   return {
     getRecord: async (table, id) => {
-      const { def, t } = pluginTable(table);
+      const t = pluginTable(table);
       const row = await query("getRecord", async () => await byId(q, t, id));
 
-      return row === undefined ? null : decodeStored(def, t.names, row);
+      return row === undefined ? null : decodeStored(t, row);
     },
     listRecords: async (table, { overlapping: range, resourceId }) => {
-      const { def, t } = pluginTable(table);
+      const t = pluginTable(table);
 
       const rows = await query("listRecords", async () => {
-        if (def.timed && range !== undefined) {
+        if (t.timed && range !== undefined) {
           return await overlapping(q, t, { overlapping: range, resourceId });
         }
 
         const select = tableOf(q, t.name)
-          .select(...Object.values(t.names))
+          .select(...allColumns(t))
           .where((f, fns) =>
-            fns.eq(ref(f, physical(t.names, "resourceId")), resourceId)
+            fns.eq(ref(f, physical(t, "resourceId")), resourceId)
           );
 
-        const id = physical(t.names, "id");
+        const id = physical(t, "id");
 
-        const plan = def.timed
+        const plan = t.timed
           ? select
-              .orderBy(physical(t.names, "start"), { direction: "asc" })
+              .orderBy(physical(t, "start"), { direction: "asc" })
               .orderBy(id, { direction: "asc" })
               .build()
           : select.orderBy(id, { direction: "asc" }).build();
@@ -321,7 +283,7 @@ function recordReads<S extends AnySchema>(
         return await rowsOf(q, plan);
       });
 
-      return rows.map((row) => decodeStored(def, t.names, row));
+      return rows.map((row) => decodeStored(t, row));
     },
   };
 }
@@ -333,17 +295,17 @@ function recordReads<S extends AnySchema>(
  */
 function recordWrites<S extends AnySchema>(
   tx: Queryable,
-  pluginTable: (table: string) => PluginTable
+  pluginTable: (table: string) => PhysicalTable
 ): RecordWrites<S> {
   return {
     deleteRecord: async (table, id) => {
-      const { t } = pluginTable(table);
+      const t = pluginTable(table);
 
       const deleted = await query("deleteRecord", async () => {
         const plan = tableOf(tx, t.name)
           .delete()
-          .where((f, fns) => fns.eq(ref(f, physical(t.names, "id")), id))
-          .returning(physical(t.names, "id"))
+          .where((f, fns) => fns.eq(ref(f, physical(t, "id")), id))
+          .returning(physical(t, "id"))
           .build();
 
         return await rowsOf(tx, plan);
@@ -354,18 +316,18 @@ function recordWrites<S extends AnySchema>(
         : { ok: false, reason: "missing" };
     },
     insertRecord: async (table, record) => {
-      const { t } = pluginTable(table);
+      const t = pluginTable(table);
 
       await query("insertRecord", async () => {
         await tx.execute(
           tableOf(tx, t.name)
-            .insert([encodeStored(t.names, record)])
+            .insert([encodeStored(t, record)])
             .build()
         );
       });
     },
     replaceRecords: async (table, { records, resourceId }) => {
-      const { t } = pluginTable(table);
+      const t = pluginTable(table);
 
       await query("replaceRecords", async () => {
         const builder = tableOf(tx, t.name);
@@ -374,20 +336,20 @@ function recordWrites<S extends AnySchema>(
           builder
             .delete()
             .where((f, fns) =>
-              fns.eq(ref(f, physical(t.names, "resourceId")), resourceId)
+              fns.eq(ref(f, physical(t, "resourceId")), resourceId)
             )
             .build()
         );
 
         if (records.length > 0) {
           await tx.execute(
-            builder.insert(records.map((r) => encodeStored(t.names, r))).build()
+            builder.insert(records.map((r) => encodeStored(t, r))).build()
           );
         }
       });
     },
     updateRecord: async (table, { changes, expected }) => {
-      const { t } = pluginTable(table);
+      const t = pluginTable(table);
 
       const updated = await query(
         "updateRecord",
@@ -395,8 +357,8 @@ function recordWrites<S extends AnySchema>(
           await compareAndSet(
             tx,
             t,
-            encodeStored(t.names, expected),
-            encodeStored(t.names, changes)
+            encodeStored(t, expected),
+            encodeStored(t, changes)
           )
       );
 
@@ -424,20 +386,31 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
     <S extends AnySchema>(
       schema: S
     ): SchemaAdapter<S, PrismaTxOf<DB>, "records"> => {
-      const { columns, tables } = schema.names;
       const codec = statusCodec(schema);
       const noOverlap = noOverlapConstraint(schema);
-      const pluginTable = pluginTablesOf(schema);
       const uuidIds = schema.resource.idType.kind === "uuid";
+      const tables = physicalTables(schema);
 
-      const bookings: PhysicalTable = {
-        name: tables.booking,
-        names: columns.booking,
-      };
+      /**
+       * The table with this logical name.
+       *
+       * @returns The table; throws on one neither fasti nor a Plugin declares.
+       */
+      function tableNamed(key: string): PhysicalTable {
+        const t = tables.get(key);
+
+        if (t === undefined) {
+          throw new Error(`prismaAdapter: no Plugin table "${key}"`);
+        }
+
+        return t;
+      }
+
+      const bookings = tableNamed("booking");
 
       function reads(q: Queryable): AdapterReads<S> & RecordReads<S> {
         return {
-          ...recordReads<S>(q, pluginTable),
+          ...recordReads<S>(q, tableNamed),
           getBooking: async (id) => {
             const row = await query(
               "getBooking",
@@ -446,7 +419,7 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
 
             return row === undefined
               ? null
-              : decodeBooking<S>(codec, bookings.names, row);
+              : decodeBooking<S>(codec, bookings, row);
           },
           listBookings: async (range) => {
             const rows = await query(
@@ -454,9 +427,7 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
               async () => await overlapping(q, bookings, range)
             );
 
-            return rows.map((row) =>
-              decodeBooking<S>(codec, bookings.names, row)
-            );
+            return rows.map((row) => decodeBooking<S>(codec, bookings, row));
           },
         };
       }
@@ -533,16 +504,14 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
 
               return await work({
                 ...reads(tx),
-                ...recordWrites<S>(tx, pluginTable),
+                ...recordWrites<S>(tx, tableNamed),
                 insertBooking: async (booking) => {
                   const inserted = await backstopped(
                     "insertBooking",
                     async () => {
                       await tx.execute(
                         tableOf(tx, bookings.name)
-                          .insert([
-                            encodeBooking(codec, bookings.names, booking),
-                          ])
+                          .insert([encodeBooking(codec, bookings, booking)])
                           .build()
                       );
                     }
@@ -562,8 +531,8 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
                       await compareAndSet(
                         tx,
                         bookings,
-                        encodeBooking(codec, bookings.names, expected),
-                        encodeBooking(codec, bookings.names, changes)
+                        encodeBooking(codec, bookings, expected),
+                        encodeBooking(codec, bookings, changes)
                       )
                   );
 
