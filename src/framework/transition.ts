@@ -20,6 +20,7 @@ import type { AlsoFn, Form, Run, WithAlso, WriteArgs } from "./forms.js";
 import { lockedById } from "./lock-by-id.js";
 import { checkOverlap, conflictsAt } from "./occupancy.js";
 import type { ConflictOf } from "./occupancy.js";
+import { noPolicyFields } from "./policy-fields.js";
 import { applicable, enforcePolicies, parseRelax } from "./policy-pass.js";
 import type { UnparsedRelax } from "./policy-pass.js";
 import type {
@@ -232,7 +233,7 @@ export function transition<S extends AnySchema, Tx, R = never>(
             to,
           } as TransitionCandidate<S>,
           relax ?? [],
-          stored
+          noPolicyFields
         );
 
         const updated = yield* locked.updateBooking({

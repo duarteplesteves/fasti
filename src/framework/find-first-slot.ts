@@ -24,7 +24,8 @@ import type {
   UnparsedFields,
 } from "./find-slots.js";
 import type { Form, Run } from "./forms.js";
-import { applicable, checkRequiredFields, parseRelax } from "./policy-pass.js";
+import { parsePolicyFields } from "./policy-fields.js";
+import { applicable, parseRelax } from "./policy-pass.js";
 import type { UnparsedRelax } from "./policy-pass.js";
 import type { RelaxedNames, Violation } from "./policy.js";
 import type { ActionContext } from "./scheduler-service.js";
@@ -138,6 +139,7 @@ export function findFirstSlot<S extends AnySchema, Tx>(
   const relaxed = parseRelax(policies, target, params);
   // Read once, so every Resource is searched with the same values.
   const fields = searchFields(ctx.schema, params);
+  const parsed = parsePolicyFields(ctx.schema, policies, fields, target);
   const searchIssues = checkSearch({ ...search, from, to });
 
   // Every issue, the summed budget's too, before any Adapter call (Invariant 5); each findSlots then rechecks its own, as it walks the Grid, and what a `duration` function returns.
@@ -145,7 +147,7 @@ export function findFirstSlot<S extends AnySchema, Tx>(
     [
       ...searchIssues,
       ...(relaxed.ok ? [] : relaxed.error.issues),
-      ...checkRequiredFields(ctx.schema, policies, fields, target),
+      ...(parsed.ok ? [] : parsed.error.issues),
       ...(searchIssues.length === 0
         ? checkSharedBudget(resourceIds.length, { ...search, from, to })
         : []),

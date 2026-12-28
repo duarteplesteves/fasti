@@ -164,7 +164,7 @@ await scheduler.findSlots({ ...search, excludeBookingId: id, fields: { customerI
 - Write `requiresFields` inline or use a tuple such as `const required = ["customerId", "notes"] as const`. An array of possible names cannot guarantee which fields the Policy receives.
 - A search needs the fields of **every** Policy on `book`, and no others. Relaxed Policies count too: they still run, to fill `waived`.
 - An optional field is `T | null`, never missing. Instants are cut to the millisecond, as in the database.
-- A missing or wrongly typed value is `InvalidParams` at `["fields", "customerId"]`, before any database call. The message never contains the value.
+- A missing or wrongly typed input is `InvalidParams` at `["fields", "customerId"]`, before any database call. On a move, an invalid value inherited from the stored Booking is an `AdapterError` instead. A valid patch replaces it. Neither error includes the value.
 - A Policy sees only the fields it names, and Policies that name none see no `fields`. Don't put a sensitive one in the violation's `detail`, which goes to the caller.
 - It works only on Policies whose every target is `book` or `reschedule`, and only with Booking Developer Fields. Anything else is a type error, and `definePolicy` throws. On `cancel` and Transitions, read `booking`.
 - Who is calling isn't a field. Decide on your backend, and pass the same `relax` to the search and the write.

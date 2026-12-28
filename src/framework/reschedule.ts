@@ -24,12 +24,8 @@ import type {
 import { lockedById } from "./lock-by-id.js";
 import { checkOverlap, conflictsAt } from "./occupancy.js";
 import type { ConflictOf } from "./occupancy.js";
-import {
-  applicable,
-  checkRequiredFields,
-  enforcePolicies,
-  parseRelax,
-} from "./policy-pass.js";
+import { parsePolicyFields } from "./policy-fields.js";
+import { applicable, enforcePolicies, parseRelax } from "./policy-pass.js";
 import type { UnparsedRelax } from "./policy-pass.js";
 import { retry } from "./row-retry.js";
 import type { Retry } from "./row-retry.js";
@@ -110,13 +106,10 @@ export function reschedule<S extends AnySchema, Tx, R = never>(
 
   const relax = relaxed.value;
 
-  const checkedFields = checked(
-    checkRequiredFields(ctx.schema, policies, patch, "reschedule"),
-    () => null
-  );
+  const fields = parsePolicyFields(ctx.schema, policies, patch, "reschedule");
 
-  if (!checkedFields.ok) {
-    return Effect.fail(checkedFields.error);
+  if (!fields.ok) {
+    return Effect.fail(fields.error);
   }
 
   const notFound: BookingNotFound = { _tag: "BookingNotFound", id };
@@ -166,8 +159,7 @@ export function reschedule<S extends AnySchema, Tx, R = never>(
             start,
           },
           relax ?? [],
-          // From this attempt's locked row.
-          { ...stored, ...patch }
+          fields.value
         );
 
         // SAFETY: base columns of the right types, and a patch of declared fields only.

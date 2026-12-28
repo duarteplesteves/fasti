@@ -13,13 +13,8 @@ import { AdapterError } from "./errors.js";
 import type { BookingNotFound, PolicyLoadError } from "./errors.js";
 import type { Form, Run } from "./forms.js";
 import { occupants } from "./occupancy.js";
-import {
-  applicable,
-  checkRequiredFields,
-  judge,
-  loadPolicies,
-  parseRelax,
-} from "./policy-pass.js";
+import { parsePolicyFields } from "./policy-fields.js";
+import { applicable, judge, loadPolicies, parseRelax } from "./policy-pass.js";
 import type { UnparsedRelax } from "./policy-pass.js";
 import type { RelaxedNames, Violation } from "./policy.js";
 import type { ActionContext } from "./scheduler-service.js";
@@ -132,7 +127,7 @@ export function searchFields(
   schema: AnySchema,
   { fields }: UnparsedFields
 ): Record<string, FieldValue> {
-  // SAFETY: fieldPatch reads only the declared names, and checkRequiredFields checks the values a Policy will see.
+  // SAFETY: fieldPatch reads only the declared names, and parsePolicyFields checks the values a Policy will see.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- plain-JS callers get past the types.
   return fieldPatch(schema.booking.fields, { fields } as FieldsPatch<Fields>);
 }
@@ -164,12 +159,9 @@ export function findSlots<S extends AnySchema, Tx>(
 
     const values = searchFields(ctx.schema, params);
 
-    const fieldIssues = checkRequiredFields(
-      ctx.schema,
-      policies,
-      values,
-      target
-    );
+    const fields = parsePolicyFields(ctx.schema, policies, values, target);
+
+    const fieldIssues = fields.ok ? [] : fields.error.issues;
 
     const candidates = searchCandidates({
       duration,
@@ -198,10 +190,8 @@ export function findSlots<S extends AnySchema, Tx>(
       });
     }
 
-    const checkedFields = checked(fieldIssues, () => null);
-
-    if (!checkedFields.ok) {
-      return yield* Effect.fail(checkedFields.error);
+    if (!fields.ok) {
+      return yield* Effect.fail(fields.error);
     }
 
     const { longest, ranges } = candidates.value;
@@ -241,7 +231,8 @@ export function findSlots<S extends AnySchema, Tx>(
           adapter,
           policies,
           { ...range, now, resourceId },
-          { ...previous, ...values }
+          fields.value,
+          previous
         ),
       ],
       { concurrency: "unbounded" }

@@ -613,6 +613,55 @@ async function booked(customerId: string, notes: string | null = null) {
 }
 
 describe("moves", () => {
+  it.each([42, null])(
+    "refuses a stored customerId of %s before loading, but accepts a repair",
+    async (bad) => {
+      const { policy, seen } = customerLimit();
+      const adapter = memoryAdapter();
+
+      const { id } = unwrap(
+        await createScheduler({ adapter, schema }).book({
+          ...slot,
+          // @ts-expect-error -- an untyped writer left a malformed row in Memory.
+          fields: { ...rest, customerId: bad },
+        })
+      );
+
+      const scheduler = createScheduler({
+        adapter,
+        policies: [policy],
+        schema,
+      });
+
+      const move = { ...search, excludeBookingId: id };
+
+      const error = {
+        error: {
+          _tag: "AdapterError",
+          cause: { issues: [{ path: ["fields", "customerId"] }] },
+        },
+        ok: false,
+      };
+
+      await expect(scheduler.findSlots(move)).resolves.toMatchObject(error);
+      await expect(
+        scheduler.findFirstSlot({ ...move, resourceIds: [slot.resourceId] })
+      ).resolves.toMatchObject(error);
+      await expect(
+        scheduler.reschedule({ ...slot, id })
+      ).resolves.toMatchObject(error);
+      expect(seen).toStrictEqual([]);
+
+      const fields = { customerId: "B" };
+
+      unwrap(await scheduler.findSlots({ ...move, fields }));
+
+      expect(
+        unwrap(await scheduler.reschedule({ ...slot, id, fields })).customerId
+      ).toBe("B");
+    }
+  );
+
   it.each([
     { fields: undefined, name: "stored A", breaks: true, stored: "A" },
     { fields: undefined, name: "stored B", breaks: false, stored: "B" },
@@ -857,18 +906,39 @@ describe("searches and writes at once", () => {
   it("agree on `waived`, and on a load failure", async () => {
     const { policy } = customerLimit();
 
+    const failure = new Error("customer lookup unavailable");
+    const inner = memoryAdapter();
+
+    async function failRead(): Promise<never> {
+      return await Promise.reject(failure);
+    }
+
+    const adapter = defineAdapter<undefined, "records">((s) => {
+      const raw = inner(s);
+
+      return {
+        ...raw,
+        getBooking: failRead,
+        withResourceLock: async (id, work) =>
+          await raw.withResourceLock(
+            id,
+            async (locked) => await work({ ...locked, getBooking: failRead })
+          ),
+      };
+    });
+
     const failing = definePolicy(
       schema,
       { appliesTo: ["book"], name: "failing", requiresFields: ["customerId"] },
       async ({ fields, reads }) =>
         fields.customerId === "broken"
-          ? await reads.listBookings(untyped(null))
+          ? await reads.getBooking(mintBookingId())
           : null,
       () => null
     );
 
     const scheduler = createScheduler({
-      adapter: memoryAdapter(),
+      adapter,
       policies: [policy, failing],
       schema,
     });
@@ -899,9 +969,13 @@ describe("searches and writes at once", () => {
 
     await expect(
       scheduler.findSlots({ ...search, fields: { customerId: "broken" } })
-    ).resolves.toMatchObject({ error: { _tag: "AdapterError" } });
+    ).resolves.toMatchObject({
+      error: { _tag: "AdapterError", cause: failure },
+    });
     await expect(
       scheduler.book({ ...later, fields: { ...rest, customerId: "broken" } })
-    ).resolves.toMatchObject({ error: { _tag: "AdapterError" } });
+    ).resolves.toMatchObject({
+      error: { _tag: "AdapterError", cause: failure },
+    });
   });
 });

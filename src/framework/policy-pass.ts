@@ -1,17 +1,17 @@
-import { Effect, Predicate } from "effect";
+import { Effect } from "effect";
 import type { Context } from "effect";
 
 import { checked } from "../core/result.js";
-import type { InvalidParams, Issue, Result } from "../core/result.js";
-import type { AnyColumn } from "../schema/column.js";
+import type { InvalidParams, Result } from "../core/result.js";
 import type { AnySchema } from "../schema/define-schema.js";
-import type { FieldValue } from "./booking.js";
 import type { EffectReads } from "./effect-adapter.js";
 import type {
   AdapterError,
   PolicyLoadError,
   PolicyViolation,
 } from "./errors.js";
+import { projectFields } from "./policy-fields.js";
+import type { ResolveFields, Values } from "./policy-fields.js";
 import type {
   AnyPlainPolicyOf,
   Candidate,
@@ -32,9 +32,6 @@ export interface LoadArgs<S extends AnySchema> {
   readonly to: Temporal.Instant;
   readonly now: Temporal.Instant;
 }
-
-/** Developer Field values by name. */
-type Values = Readonly<Record<string, FieldValue>>;
 
 /** How a `load` fails: a read's `AdapterError`, or an Effect-native `load`'s own failure, named. */
 export type LoadError = AdapterError | PolicyLoadError;
@@ -137,24 +134,6 @@ interface Loaded<S extends AnySchema> {
 }
 
 /**
- * The part of `proposed` that `policy` may see. Frozen: `load` and every `check` share it.
- *
- * @returns The values of the fields it requires, or `null` when it requires none.
- */
-function requiredOf<S extends AnySchema>(
-  { requiresFields }: RunnablePolicy<S>,
-  proposed: Values
-): Values | null {
-  return requiresFields.length === 0
-    ? null
-    : Object.freeze(
-        Object.fromEntries(
-          requiresFields.map((name) => [name, proposed[name] ?? null])
-        )
-      );
-}
-
-/**
  * `base` as a Policy sees it.
  *
  * @returns `base`, with `fields` added when the Policy requires some.
@@ -164,7 +143,7 @@ function withFields<T extends object>(base: T, fields: Values | null): T {
 }
 
 /**
- * Run each Policy's `load` once, in order, on the fields of `proposed` it requires. A failing read is `AdapterError`, an Effect-native `load`'s own failure `PolicyLoadError`; any other throw is a defect.
+ * Run each Policy's `load` once, in order, on the fields it requires. A failing read is `AdapterError`, an Effect-native `load`'s own failure `PolicyLoadError`; any other throw is a defect.
  *
  * @returns An Effect of each Policy with its loaded data, in order; it fails with `AdapterError` or `PolicyLoadError`.
  */
@@ -172,11 +151,18 @@ export function loadPolicies<S extends AnySchema>(
   reads: EffectReads<S>,
   policies: readonly RunnablePolicy<S>[],
   ctx: LoadArgs<S>,
-  proposed: Values
+  resolveFields: ResolveFields,
+  previous: Values | null
 ): Effect.Effect<readonly Loaded<S>[], LoadError> {
+  const resolved = resolveFields(previous);
+
+  if (!resolved.ok) {
+    return Effect.fail(resolved.error);
+  }
+
   // Effect.forEach runs them in order, one at a time.
   return Effect.forEach(policies, (policy) => {
-    const fields = requiredOf(policy, proposed);
+    const fields = projectFields(policy.requiresFields, resolved.value);
 
     return policy.load === null
       ? Effect.succeed({ data: undefined, fields, policy })
@@ -243,65 +229,6 @@ export function parseRelax<S extends AnySchema>(
   );
 }
 
-/** Each Developer Field kind: whether a value is one, and how a message names it. */
-const kinds: Readonly<
-  Record<
-    AnyColumn["kind"],
-    { readonly name: string; readonly is: (value: FieldValue) => boolean }
-  >
-> = {
-  boolean: { is: Predicate.isBoolean, name: "a boolean" },
-  instant: {
-    is: (value) => value instanceof Temporal.Instant,
-    name: "a Temporal.Instant",
-  },
-  integer: { is: Number.isSafeInteger, name: "a whole number" },
-  text: { is: Predicate.isString, name: "a string" },
-  uuid: { is: Predicate.isString, name: "a string" },
-};
-
-/**
- * Check `values` for the Developer Fields `policies` require, relaxed ones included, before any Adapter call. Messages never carry a value.
- *
- * @param target - On `book` every required field must be in `values`; on `reschedule` the stored Booking has the ones left out.
- * @returns One issue at `["fields", name]` per field that is missing or has the wrong type.
- */
-export function checkRequiredFields<S extends AnySchema>(
-  schema: S,
-  policies: readonly RunnablePolicy<S>[],
-  values: Values,
-  target: "book" | "reschedule"
-): Issue[] {
-  const names = new Set(policies.flatMap((p) => p.requiresFields));
-
-  return [...names].flatMap((name) => {
-    const field = schema.booking.fields[name];
-    const value = values[name];
-
-    if (value === undefined) {
-      return target === "reschedule"
-        ? []
-        : [
-            {
-              message: `fields.${name} is required by a Policy`,
-              path: ["fields", name],
-            },
-          ];
-    }
-
-    // `undefined` only on a hand-built Policy: definePolicy checks the names.
-    return field === undefined ||
-      (value === null ? !field.required : kinds[field.type.kind].is(value))
-      ? []
-      : [
-          {
-            message: `fields.${name} must be ${kinds[field.type.kind].name}${field.required ? "" : " or null"}`,
-            path: ["fields", name],
-          },
-        ];
-  });
-}
-
 /** The broken Policies, split by `relax`. */
 interface Judged {
   readonly violations: Violation<string, unknown>[];
@@ -336,7 +263,7 @@ export function judge<S extends AnySchema>(
 /**
  * Load and check every Policy in `policies` for `candidate`, under the lock, after the Invariants (ADR 014). Every one runs, relaxed ones too: fails `PolicyViolation` with the unrelaxed broken ones, else succeeds with the relaxed broken ones (`waived`).
  *
- * @param proposed - The Developer Field values the write would store; each Policy sees only the ones it requires.
+ * @param resolveFields - Resolve proposed values against this attempt's Booking.
  * @returns An Effect of the relaxed Violations; it fails with `PolicyViolation`, `AdapterError` or `PolicyLoadError`.
  */
 export function enforcePolicies<
@@ -347,7 +274,7 @@ export function enforcePolicies<
   policies: readonly P[],
   candidate: Candidate<S>,
   relax: readonly string[],
-  proposed: Values
+  resolveFields: ResolveFields
 ): Effect.Effect<
   ViolationOf<P>[],
   PolicyViolation<ViolationOf<P>> | LoadError
@@ -365,7 +292,8 @@ export function enforcePolicies<
       reads,
       policies,
       { from: start, now, resourceId, to: end },
-      proposed
+      resolveFields,
+      candidate.action === "reschedule" ? candidate.previous : null
     ),
     (loaded) => {
       // SAFETY: each Violation carries the name and `check` result of one of `policies`.

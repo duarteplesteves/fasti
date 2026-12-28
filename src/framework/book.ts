@@ -17,12 +17,8 @@ import type {
 } from "./errors.js";
 import { checkOverlap, conflictsAt } from "./occupancy.js";
 import type { ConflictOf } from "./occupancy.js";
-import {
-  applicable,
-  checkRequiredFields,
-  enforcePolicies,
-  parseRelax,
-} from "./policy-pass.js";
+import { parsePolicyFields } from "./policy-fields.js";
+import { applicable, enforcePolicies, parseRelax } from "./policy-pass.js";
 import type { UnparsedRelax } from "./policy-pass.js";
 import type { ActionContext } from "./scheduler-service.js";
 import { writeUnit } from "./write-unit.js";
@@ -146,13 +142,10 @@ export function book<S extends AnySchema, Tx, R = never>(
     params
   );
 
-  const checkedFields = checked(
-    checkRequiredFields(ctx.schema, policies, values, "book"),
-    () => null
-  );
+  const fields = parsePolicyFields(ctx.schema, policies, values, "book");
 
-  if (!checkedFields.ok) {
-    return Effect.fail(checkedFields.error);
+  if (!fields.ok) {
+    return Effect.fail(fields.error);
   }
 
   return writeUnit(
@@ -170,7 +163,7 @@ export function book<S extends AnySchema, Tx, R = never>(
           policies,
           { action: "book", end, now, resourceId, start },
           relax ?? [],
-          values
+          fields.value
         );
 
         // SAFETY: the base columns are set, and every schema field is set: required ones by BookParams' type, optional ones to their value or `null`.
