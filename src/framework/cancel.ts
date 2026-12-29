@@ -14,6 +14,7 @@ import type {
   TransitionNotDeclared,
 } from "./errors.js";
 import { lockedById } from "./lock-by-id.js";
+import { noPolicyFields } from "./policy-fields.js";
 import { applicable, enforcePolicies, parseRelax } from "./policy-pass.js";
 import type { UnparsedRelax } from "./policy-pass.js";
 import { retry } from "./row-retry.js";
@@ -117,7 +118,8 @@ export function cancel<S extends AnySchema, Tx, R = never>(
           locked,
           policies,
           { action: "cancel", booking, now },
-          relax ?? []
+          relax ?? [],
+          noPolicyFields
         );
 
         const updated = yield* locked.updateBooking({

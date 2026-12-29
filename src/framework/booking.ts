@@ -92,13 +92,13 @@ export function fieldPatch<F extends Fields>(
 ): Record<string, FieldValue> {
   // SAFETY: FieldsPatch<F> is `unknown` or has an optional `fields` of field values.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the conditional type can't narrow inside a generic.
-  const { fields: input = {} } = params as {
+  const { fields: input } = params as {
     readonly fields?: Readonly<Record<string, FieldValue | undefined>>;
   };
 
   return Object.fromEntries(
     Object.keys(fields).flatMap((name) => {
-      const value = input[name];
+      const value = input?.[name];
 
       return value === undefined
         ? []

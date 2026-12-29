@@ -557,6 +557,163 @@ describe("Effect-native Hooks and Policies", () => {
     );
   });
 
+  it("get the Developer Fields they require, in every loader form, and make a search pass them", async () => {
+    const fielded = defineSchema({
+      booking: {
+        fields: {
+          customerId: { required: true, type: column.text() },
+          notes: { required: false, type: column.text() },
+          paymentReference: { required: true, type: column.text() },
+        },
+      },
+      resource: { idType: column.uuid() },
+    });
+
+    const seen: unknown[] = [];
+
+    const noLoader = definePolicy(
+      fielded,
+      { appliesTo: ["book"], name: "noLoader", requiresFields: ["notes"] },
+      ({ fields }) => {
+        seen.push(fields);
+
+        return null;
+      }
+    );
+
+    const direct = definePolicy(
+      fielded,
+      {
+        appliesTo: ["book", "reschedule"],
+        name: "direct",
+        requiresFields: ["customerId"],
+      },
+      ({ fields }) =>
+        fields.customerId === "broken"
+          ? Effect.fail<CreditsUnavailable>({ _tag: "CreditsUnavailable" })
+          : Effect.succeed(fields.customerId),
+      ({ fields }, loaded) => {
+        seen.push(fields);
+
+        return loaded === "A" ? { refused: fields.customerId } : null;
+      }
+    );
+
+    const built = definePolicy(
+      fielded,
+      { appliesTo: ["book"], name: "built", requiresFields: ["customerId"] },
+      Effect.gen(function* makeBuilt() {
+        const credits = yield* Credits;
+
+        return ({ fields }) => credits.remaining(fields.customerId);
+      }),
+      (_candidate, left) => (left > 0 ? null : { left })
+    );
+
+    const fieldPolicies = [noLoader, direct, built] as const;
+
+    class Fielded extends Scheduler<
+      Fielded,
+      typeof fielded,
+      Tx,
+      typeof fieldPolicies
+    >()("test/Fielded") {}
+
+    const search = {
+      duration: 60,
+      from: at(0),
+      interval: 60,
+      resourceId: room,
+      timezone: "UTC",
+      to: at(1),
+    };
+
+    const first = { ...search, resourceIds: [room] };
+
+    const move = { ...search, excludeBookingId: mintBookingId() };
+
+    /** Never called: only the types are checked. */
+    function untypable(s: Fielded["Service"]) {
+      return [
+        // @ts-expect-error -- notes is missing.
+        s.findSlots({ ...search, fields: { customerId: "A" } }),
+        // @ts-expect-error -- fields is missing.
+        s.findFirstSlot(first),
+        // @ts-expect-error -- relaxed Policies still need theirs.
+        s.findSlots({ ...search, relax: ["direct", "noLoader", "built"] }),
+        // @ts-expect-error -- a wrong value.
+        s.findSlots({ ...search, fields: { customerId: 1, notes: null } }),
+        // @ts-expect-error -- reschedule's Policies don't need notes.
+        s.findSlots({ ...move, fields: { notes: null } }),
+      ];
+    }
+
+    expectTypeOf(untypable).toBeFunction();
+
+    // "B" last: its Booking takes the slot.
+    const customers = ["A", "broken", "B"] as const;
+
+    const exit = await Effect.runPromiseExit(
+      Fielded.use((s) =>
+        Effect.forEach(customers, (customerId) =>
+          Effect.all({
+            first: Effect.exit(
+              s.findFirstSlot({ ...first, fields: { customerId, notes: null } })
+            ),
+            found: Effect.exit(
+              s.findSlots({ ...search, fields: { customerId, notes: null } })
+            ),
+            written: Effect.exit(
+              s.book({
+                ...slot,
+                fields: { customerId, paymentReference: "secret" },
+              })
+            ),
+          })
+        )
+      ).pipe(
+        Effect.provide(
+          Fielded.layer({
+            adapter: memoryAdapter(),
+            policies: fieldPolicies,
+            schema: fielded,
+          }).pipe(Layer.provide(creditsLayer(3)))
+        )
+      )
+    );
+
+    assert(Exit.isSuccess(exit), "expected each call's own Exit");
+    const [a, broken, b] = exit.value;
+
+    const failed = Exit.fail({
+      _tag: "PolicyLoadError",
+      error: { _tag: "CreditsUnavailable" },
+      policy: "direct",
+    });
+
+    expect(a).toStrictEqual({
+      first: Exit.succeed(null),
+      found: Exit.succeed([]),
+      written: Exit.fail({
+        _tag: "PolicyViolation",
+        violations: [{ detail: { refused: "A" }, policy: "direct" }],
+      }),
+    });
+    expect(b).toMatchObject({
+      first: { value: { resourceId: room } },
+      found: { value: [{ resourceId: room }] },
+      written: { value: { customerId: "B" } },
+    });
+    expect(broken).toStrictEqual({
+      first: failed,
+      found: failed,
+      written: failed,
+    });
+    expect(new Set(seen.map((f) => JSON.stringify(f)))).toStrictEqual(
+      new Set(['{"notes":null}', '{"customerId":"A"}', '{"customerId":"B"}'])
+    );
+  });
+
   it("run an inline handler on `tx` in the transaction, and roll back on its defect or throw", async () => {
     const seen: unknown[] = [];
     const thrown = new Error("no");

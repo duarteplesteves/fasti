@@ -10,9 +10,12 @@ import type {
   PolicyLoadError,
   PolicyViolation,
 } from "./errors.js";
+import { projectFields } from "./policy-fields.js";
+import type { ResolveFields, Values } from "./policy-fields.js";
 import type {
   AnyPlainPolicyOf,
   Candidate,
+  ErasedFields,
   LoadContext,
   PolicyReads,
   Violation,
@@ -38,10 +41,12 @@ export type LoadError = AdapterError | PolicyLoadError;
 export interface RunnablePolicy<S extends AnySchema> {
   readonly name: string;
   readonly appliesTo: readonly PolicyTarget<S>[];
+  /** The Developer Fields it gets as `fields`, in `load` and `check`; with none, neither gets `fields`. */
+  readonly requiresFields: readonly string[];
   readonly load:
     | ((
         reads: EffectReads<S>,
-        ctx: LoadArgs<S>
+        ctx: LoadArgs<S> & ErasedFields
       ) => Effect.Effect<unknown, LoadError>)
     | null;
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `D`, opaque to the registry.
@@ -95,7 +100,7 @@ function promiseReads<S extends AnySchema>(
 export function appPolicy<S extends AnySchema>(
   policy: AnyPlainPolicyOf<S>
 ): RunnablePolicy<S> {
-  const { appliesTo, check, load, name } = policy;
+  const { appliesTo, check, load, name, requiresFields = [] } = policy;
 
   return {
     appliesTo,
@@ -113,6 +118,7 @@ export function appPolicy<S extends AnySchema>(
           )
         )),
     name,
+    requiresFields,
   };
 }
 
@@ -120,24 +126,55 @@ export function appPolicy<S extends AnySchema>(
 interface Loaded<S extends AnySchema> {
   readonly policy: RunnablePolicy<S>;
   readonly data: unknown;
+  /** The proposed values of the fields it requires; `null` when it requires none. */
+  readonly fields: Values | null;
 }
 
 /**
- * Run each Policy's `load` once, in order. A failing read is `AdapterError`, an Effect-native `load`'s own failure `PolicyLoadError`; any other throw is a defect.
+ * `base` as a Policy sees it.
+ *
+ * @returns `base`, with `fields` added when the Policy requires some.
+ */
+function withFields<T extends object>(base: T, fields: Values | null): T {
+  return fields === null ? base : { ...base, fields };
+}
+
+/**
+ * Run each Policy's `load` once, in order, on the fields it requires. A failing read is `AdapterError`, an Effect-native `load`'s own failure `PolicyLoadError`; any other throw is a defect.
  *
  * @returns An Effect of each Policy with its loaded data, in order; it fails with `AdapterError` or `PolicyLoadError`.
  */
 export function loadPolicies<S extends AnySchema>(
   reads: EffectReads<S>,
   policies: readonly RunnablePolicy<S>[],
-  ctx: LoadArgs<S>
+  ctx: LoadArgs<S>,
+  resolveFields: ResolveFields,
+  previous: Values | null
 ): Effect.Effect<readonly Loaded<S>[], LoadError> {
+  const resolved = resolveFields(previous);
+
+  if (!resolved.ok) {
+    return Effect.fail(resolved.error);
+  }
+
   // Effect.forEach runs them in order, one at a time.
-  return Effect.forEach(policies, (policy) =>
-    policy.load === null
-      ? Effect.succeed({ data: undefined, policy })
-      : Effect.map(policy.load(reads, ctx), (data) => ({ data, policy }))
-  );
+  return Effect.forEach(policies, (policy) => {
+    const fields = projectFields(policy.requiresFields, resolved.value);
+
+    if (policy.load === null) {
+      return Effect.succeed({ data: undefined, fields, policy });
+    }
+
+    // SAFETY: resolveFields validated these values and projectFields selected this registered Policy's exact keys.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases only which fields this loader takes.
+    const args = withFields(ctx, fields) as LoadArgs<S> & ErasedFields;
+
+    return Effect.map(policy.load(reads, args), (data) => ({
+      data,
+      fields,
+      policy,
+    }));
+  });
 }
 
 /** `relax` as an Action's implementation receives it: typed for callers by the Action, unparsed here, since plain-JS callers get past the types. */
@@ -211,10 +248,11 @@ export function judge<S extends AnySchema>(
   candidate: Candidate<S>,
   relax: readonly string[]
 ): Judged {
-  const broken = loaded.flatMap(({ data, policy }) => {
+  const broken = loaded.flatMap(({ data, fields, policy }) => {
+    const seen = withFields(candidate, fields);
     // SAFETY: `applicable` picked this Policy for `candidate.action`, so it takes this candidate; `data` came from its own `load`.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases each Policy's candidate and Data types.
-    const detail = policy.check(candidate as never, data as never);
+    const detail = policy.check(seen as never, data as never);
 
     return detail === null ? [] : [{ detail, policy: policy.name }];
   });
@@ -228,6 +266,7 @@ export function judge<S extends AnySchema>(
 /**
  * Load and check every Policy in `policies` for `candidate`, under the lock, after the Invariants (ADR 014). Every one runs, relaxed ones too: fails `PolicyViolation` with the unrelaxed broken ones, else succeeds with the relaxed broken ones (`waived`).
  *
+ * @param resolveFields - Resolve proposed values against this attempt's Booking.
  * @returns An Effect of the relaxed Violations; it fails with `PolicyViolation`, `AdapterError` or `PolicyLoadError`.
  */
 export function enforcePolicies<
@@ -237,7 +276,8 @@ export function enforcePolicies<
   reads: EffectReads<S>,
   policies: readonly P[],
   candidate: Candidate<S>,
-  relax: readonly string[]
+  relax: readonly string[],
+  resolveFields: ResolveFields
 ): Effect.Effect<
   ViolationOf<P>[],
   PolicyViolation<ViolationOf<P>> | LoadError
@@ -251,7 +291,13 @@ export function enforcePolicies<
       : candidate;
 
   return Effect.flatMap(
-    loadPolicies(reads, policies, { from: start, now, resourceId, to: end }),
+    loadPolicies(
+      reads,
+      policies,
+      { from: start, now, resourceId, to: end },
+      resolveFields,
+      candidate.action === "reschedule" ? candidate.previous : null
+    ),
     (loaded) => {
       // SAFETY: each Violation carries the name and `check` result of one of `policies`.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- judge works over the erased registry.

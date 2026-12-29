@@ -12,7 +12,7 @@ export const schema = defineSchema({
   resource: { idType: column.integer<StaffId>() },
 
   booking: {
-    // Developer Fields: your own columns, typed on every Booking. fasti stores them and never reads them.
+    // Developer Fields: your own columns, typed on every Booking. fasti stores them; only your Policies' `requiresFields` make it read one.
     fields: {
       customerId: { type: column.uuid(), required: true },
       note: { type: column.text(), required: false },

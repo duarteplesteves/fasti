@@ -10,16 +10,16 @@ import {
 } from "../core/find-free-slots.js";
 import type { GridSearch } from "../core/find-free-slots.js";
 import { checked } from "../core/result.js";
-import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
-import { floorMs } from "./booking.js";
 import type { PolicyLoadError } from "./errors.js";
-import { findSlots } from "./find-slots.js";
-import type { FindSlotsError, FindSlotsParams, Slot } from "./find-slots.js";
-import type { Form, Run } from "./forms.js";
-import { applicable, parseRelax } from "./policy-pass.js";
-import type { UnparsedRelax } from "./policy-pass.js";
-import type { RelaxedNames, Violation } from "./policy.js";
+import { prepareSearch, searchResource } from "./find-slots.js";
+import type {
+  FindSlotsError,
+  FindSlotsParams,
+  Slot,
+  SearchOptions,
+} from "./find-slots.js";
+import type { Violation } from "./policy.js";
 import type { ActionContext } from "./scheduler-service.js";
 
 /** Per call, so the load on a connection pool doesn't grow with the number of Resources. Not a cap on queries: each Resource's own reads still run at once. */
@@ -32,38 +32,6 @@ export interface FindFirstSlotParams<S extends AnySchema> extends Omit<
 > {
   /** The Resources to search. A tie on start goes to the earlier one. Empty: `null`. */
   readonly resourceIds: readonly ResourceIdOf<S>[];
-}
-
-/** `findFirstSlot`'s params when the Policies on its Action report `W`. */
-type FirstSearchParams<S extends AnySchema, X> = Omit<
-  FindFirstSlotParams<S>,
-  "excludeBookingId"
-> & {
-  /** Skip these Policies: slots that break only these count, tagged in `waived`. */
-  readonly relax?: X;
-};
-
-/** The slot a search relaxing `X` returns, over Violations `W`; `null` when no Resource is free. */
-type FirstSlot<S extends AnySchema, W, X> = Slot<
-  S,
-  Extract<W, { readonly policy: RelaxedNames<X> }>
-> | null;
-
-/** `findFirstSlot` in form `F`: `relax`, `waived` and the load failures (`LB`, `LRs`) narrow by `excludeBookingId`, as `findSlots`' do. */
-export interface FindFirstSlotAction<
-  F extends Form,
-  S extends AnySchema,
-  B extends Violation<string, unknown>,
-  Rs extends Violation<string, unknown>,
-  LB = never,
-  LRs = never,
-> {
-  <const X extends readonly B["policy"][] | undefined = undefined>(
-    params: FirstSearchParams<S, X> & { readonly excludeBookingId?: undefined }
-  ): Run<F, FirstSlot<S, B, X>, FindSlotsError | LB, never>;
-  <const X extends readonly Rs["policy"][] | undefined = undefined>(
-    params: FirstSearchParams<S, X> & { readonly excludeBookingId: BookingId }
-  ): Run<F, FirstSlot<S, Rs, X>, FindSlotsError | LRs, never>;
 }
 
 /**
@@ -91,7 +59,7 @@ function checkSharedBudget(
   const estimated = over(gridTimeCount(search), "");
 
   // One Resource shares nothing: `findSlots` checks its Grid as it walks it.
-  if (estimated.length > 0 || resources === 1) {
+  if (estimated.length > 0 || resources <= 1) {
     return estimated;
   }
 
@@ -109,30 +77,22 @@ function checkSharedBudget(
  */
 export function findFirstSlot<S extends AnySchema, Tx>(
   ctx: ActionContext<S, Tx>,
-  params: FindFirstSlotParams<S> & UnparsedRelax
+  params: FindFirstSlotParams<S> & SearchOptions
 ): Effect.Effect<
   Slot<S, Violation<string, unknown>> | null,
   FindSlotsError | PolicyLoadError
 > {
-  const { resourceIds, ...search } = params;
+  const { resourceIds } = params;
+  const search = prepareSearch(ctx, params);
+  const { grid, policyInputs } = search;
+  const searchIssues = checkSearch(grid);
 
-  if (resourceIds.length === 0) {
-    return Effect.succeed(null);
-  }
-
-  const from = floorMs(search.from);
-  const to = floorMs(search.to);
-  const target = search.excludeBookingId === undefined ? "book" : "reschedule";
-  const relaxed = parseRelax(applicable(ctx, target), target, params);
-  const searchIssues = checkSearch({ ...search, from, to });
-
-  // Every issue, the summed budget's too, before any Adapter call (Invariant 5); each findSlots then rechecks its own, as it walks the Grid, and what a `duration` function returns.
   const valid = checked(
     [
       ...searchIssues,
-      ...(relaxed.ok ? [] : relaxed.error.issues),
+      ...(policyInputs.ok ? [] : policyInputs.error.issues),
       ...(searchIssues.length === 0
-        ? checkSharedBudget(resourceIds.length, { ...search, from, to })
+        ? checkSharedBudget(resourceIds.length, grid)
         : []),
     ],
     () => null
@@ -143,7 +103,7 @@ export function findFirstSlot<S extends AnySchema, Tx>(
   }
 
   const runs = resourceIds.map((resourceId) =>
-    findSlots(ctx, { ...params, resourceId })
+    searchResource(ctx, resourceId, search)
   );
 
   return Effect.all(runs, { concurrency: MAX_CONCURRENT_RESOURCES }).pipe(

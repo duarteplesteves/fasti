@@ -8,13 +8,18 @@ import { isAdapterError } from "./errors.js";
 import type { AdapterError, PolicyLoadError } from "./errors.js";
 import { appPolicy } from "./policy-pass.js";
 import type { RunnablePolicy } from "./policy-pass.js";
-import { checkPolicyTargets } from "./policy.js";
+import { declarePolicy } from "./policy.js";
 import type {
   AnyPlainPolicyOf,
+  BookingFieldName,
   CandidateFor,
   DefinePolicyParams,
+  ErasedFields,
+  ErasedPolicyParams,
   LoadContext,
   Policy,
+  PolicyDeclaration,
+  RequiredFields,
 } from "./policy.js";
 import type { SyncResult } from "./result-guards.js";
 import type { PolicyTarget } from "./target.js";
@@ -37,9 +42,14 @@ export interface EffectLoadContext<S extends AnySchema> extends Omit<
   readonly reads: EffectPolicyReads<S>;
 }
 
-/** An Effect-native `load`: runs on the caller's fiber, so its Clock, span and log annotations; it needs no services. */
-export type EffectLoad<S extends AnySchema, Data, E> = (
-  ctx: EffectLoadContext<S>
+/** An Effect-native `load`: runs on the caller's fiber, so its Clock, span and log annotations; it needs no services. `K` is the Developer Fields its Policy requires. */
+export type EffectLoad<
+  S extends AnySchema,
+  Data,
+  E,
+  K extends BookingFieldName<S> = never,
+> = (
+  ctx: EffectLoadContext<S> & RequiredFields<S, K>
 ) => Effect.Effect<Data, E>;
 
 /** An Effect-native Policy from {@link definePolicy}: `make` builds its `load` once per Layer build, needing `R` and failing with `BE`; `load` fails with `LE`. */
@@ -52,13 +62,22 @@ export interface EffectPolicy<
   LE,
   BE,
   R,
-> {
+  K extends BookingFieldName<S> = never,
+> extends PolicyDeclaration<K> {
   readonly form: "effect";
   readonly name: N;
   readonly appliesTo: readonly [T, ...T[]];
-  readonly make: Effect.Effect<EffectLoad<S, Data, LE>, BE, R>;
-  readonly check: (candidate: CandidateFor<S, T>, data: Data) => D | null;
+  readonly make: Effect.Effect<EffectLoad<S, Data, LE, K>, BE, R>;
+  readonly check: (
+    candidate: CandidateFor<S, T> & RequiredFields<S, K>,
+    data: Data
+  ) => D | null;
 }
+
+/** An Effect-native `load` over `S`, its Policy's `requiresFields` erased. */
+type AnyEffectLoad<S extends AnySchema, LE> = (
+  ctx: EffectLoadContext<S> & ErasedFields
+) => Effect.Effect<unknown, LE>;
 
 /** Any Effect-native Policy over `S`, as the registry holds it. */
 export interface AnyEffectPolicyOf<
@@ -66,11 +85,11 @@ export interface AnyEffectPolicyOf<
   LE = unknown,
   BE = unknown,
   R = unknown,
-> {
+> extends PolicyDeclaration<string> {
   readonly form: "effect";
   readonly name: string;
   readonly appliesTo: readonly PolicyTarget<S>[];
-  readonly make: Effect.Effect<EffectLoad<S, unknown, LE>, BE, R>;
+  readonly make: Effect.Effect<AnyEffectLoad<S, LE>, BE, R>;
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `D`, opaque to the registry.
   readonly check: (candidate: never, data: never) => unknown;
 }
@@ -79,7 +98,7 @@ export interface AnyEffectPolicyOf<
 type ErasedCheck = AnyEffectPolicyOf<AnySchema>["check"];
 
 /** An Effect-native `load`, erased. */
-type ErasedLoad = EffectLoad<AnySchema, unknown, unknown>;
+type ErasedLoad = AnyEffectLoad<AnySchema, unknown>;
 
 /** The `PolicyLoadError` Policy `P` can fail with: its name, and what its `load` fails with besides `AdapterError`; `never` for a plain Policy, or one whose `load` fails only with `AdapterError`. */
 export type LoadErrorOf<P> = P extends {
@@ -107,11 +126,14 @@ export function definePolicy<
   const N extends string,
   const T extends PolicyTarget<S>,
   C,
+  const F extends readonly BookingFieldName<S>[] = readonly [],
 >(
   schema: S,
-  params: DefinePolicyParams<S, N, T>,
-  check: (candidate: CandidateFor<S, T>) => C & SyncResult<C>
-): Policy<S, N, T, Exclude<C, null>, undefined>;
+  params: DefinePolicyParams<S, N, T, F>,
+  check: (
+    candidate: CandidateFor<S, T> & RequiredFields<S, NoInfer<F[number]>>
+  ) => C & SyncResult<C>
+): Policy<S, N, T, Exclude<C, null>, undefined, NoInfer<F[number]>>;
 /**
  * Define an Effect-native Policy whose `load` is built by an Effect: it runs once per Layer build, with the Layer's services, and returns `load`.
  * Its requirements and failures become the Layer's. `load` runs on each Action call's fiber, under the Resource Lock; a failure other than
@@ -137,15 +159,16 @@ export function definePolicy<
   BE,
   R,
   C,
+  const F extends readonly BookingFieldName<S>[] = readonly [],
 >(
   schema: S,
-  params: DefinePolicyParams<S, N, T>,
-  makeLoad: Effect.Effect<EffectLoad<S, Data, LE>, BE, R>,
+  params: DefinePolicyParams<S, N, T, F>,
+  makeLoad: Effect.Effect<EffectLoad<S, Data, LE, NoInfer<F[number]>>, BE, R>,
   check: (
-    candidate: CandidateFor<S, T>,
+    candidate: CandidateFor<S, T> & RequiredFields<S, NoInfer<F[number]>>,
     data: NoInfer<Data>
   ) => C & SyncResult<C>
-): EffectPolicy<S, N, T, Exclude<C, null>, Data, LE, BE, R>;
+): EffectPolicy<S, N, T, Exclude<C, null>, Data, LE, BE, R, NoInfer<F[number]>>;
 /**
  * Define an Effect-native Policy with a direct `load`: an Effect, run on each Action call's fiber, under the Resource Lock.
  *
@@ -160,18 +183,29 @@ export function definePolicy<
   Data,
   LE,
   C,
+  const F extends readonly BookingFieldName<S>[] = readonly [],
 >(
   schema: S,
-  params: DefinePolicyParams<S, N, T>,
-  load: EffectLoad<S, Data, LE>,
+  params: DefinePolicyParams<S, N, T, F>,
+  load: EffectLoad<S, Data, LE, NoInfer<F[number]>>,
   check: (
-    candidate: CandidateFor<S, T>,
+    candidate: CandidateFor<S, T> & RequiredFields<S, NoInfer<F[number]>>,
     data: NoInfer<Data>
   ) => C & SyncResult<C>
-): EffectPolicy<S, N, T, Exclude<C, null>, Data, LE, never, never>;
+): EffectPolicy<
+  S,
+  N,
+  T,
+  Exclude<C, null>,
+  Data,
+  LE,
+  never,
+  never,
+  NoInfer<F[number]>
+>;
 export function definePolicy(
   schema: AnySchema,
-  params: DefinePolicyParams<AnySchema, string, PolicyTarget<AnySchema>>,
+  params: ErasedPolicyParams,
   ...fns:
     | readonly [check: ErasedCheck]
     | readonly [
@@ -179,24 +213,18 @@ export function definePolicy(
         check: ErasedCheck,
       ]
 ): AnyPlainPolicyOf<AnySchema> | AnyEffectPolicyOf<AnySchema> {
-  const { appliesTo, name } = params;
-
-  checkPolicyTargets(schema, name, appliesTo);
-
   if (fns.length === 1) {
-    return { appliesTo, check: fns[0], load: null, name };
+    return declarePolicy(schema, params, { check: fns[0], load: null });
   }
 
   const [load, check] = fns;
 
-  return {
-    appliesTo,
+  return declarePolicy(schema, params, {
     check,
-    form: "effect",
+    form: "effect" as const,
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
     make: Effect.isEffect(load) ? load : Effect.succeed(load),
-    name,
-  };
+  });
 }
 
 /**
@@ -211,7 +239,7 @@ export function buildPolicy<S extends AnySchema, LE, BE, R>(
     return Effect.succeed(appPolicy(policy));
   }
 
-  const { appliesTo, check, name } = policy;
+  const { appliesTo, check, name, requiresFields = [] } = policy;
 
   return Effect.map(policy.make, (load): RunnablePolicy<S> => ({
     appliesTo,
@@ -227,5 +255,6 @@ export function buildPolicy<S extends AnySchema, LE, BE, R>(
         )
       ),
     name,
+    requiresFields,
   }));
 }

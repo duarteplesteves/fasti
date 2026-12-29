@@ -112,6 +112,22 @@ class AppScheduler extends Scheduler<AppScheduler, typeof schema, TxOf<typeof ad
 const live = AppScheduler.layer({ adapter, schema, policies, hooks: [confirm] });
 ```
 
+A `load` that depends on the customer or service being booked names those Developer Fields in [`requiresFields`](./policies.md#using-the-bookings-own-fields), and both `load` and `check` get their values:
+
+```typescript
+const customerCredit = definePolicy(
+  schema,
+  { name: "customerCredit", appliesTo: ["book"], requiresFields: ["customerId"] },
+  Effect.gen(function* () {
+    const credits = yield* Credits;
+    return ({ fields }) => credits.remaining(fields.customerId);
+  }),
+  (_candidate, left) => (left > 0 ? null : { left }),
+);
+
+// scheduler.findSlots({ ...search, fields: { customerId } })
+```
+
 A failure of `creditLimit`'s `load` other than `AdapterError` fails `book` as `PolicyLoadError`, never a refusal: see [Effect-native Policies](./policies.md#effect-native-policies) and [Effect-native Hooks](./hooks.md#effect-native-hooks).
 
 ## Diagnostics

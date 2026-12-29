@@ -147,19 +147,20 @@ const schema = defineSchema({
   resource: { idType: column.uuid<StaffId>() },
 });
 
-const maxPerDay = definePolicy(
+const namedCustomer = definePolicy(
   schema,
   {
     appliesTo: ["book"],
-    name: "maxPerDay",
+    name: "namedCustomer",
+    requiresFields: ["customer"],
   },
-  (candidate) =>
-    candidate.start.equals(candidate.end) ? { reason: "empty" } : null
+  ({ fields }) =>
+    fields.customer.trim().length === 0 ? { reason: "empty" } : null
 );
 
 const policies = [
   notice(schema, { appliesTo: ["book", "reschedule"], minimum: 60 }),
-  maxPerDay,
+  namedCustomer,
 ] as const;
 
 const audit = defineHook(
@@ -191,7 +192,7 @@ export async function useBuiltins() {
     also: ({ booking }) => ({ ok: true, value: booking.id }),
     fields: { customer: "Ann" },
     end,
-    relax: ["maxPerDay", "holidayEve"],
+    relax: ["namedCustomer", "holidayEve"],
     resourceId: staff,
     start,
   });
@@ -215,9 +216,19 @@ export async function useBuiltins() {
   });
   await scheduler.findSlots({
     duration: 60,
+    fields: { customer: "Ann" },
     interval: 30,
     from: start,
     resourceId: staff,
+    timezone: "Europe/Lisbon",
+    to: end,
+  });
+  await scheduler.findFirstSlot({
+    duration: 60,
+    fields: { customer: "Ann" },
+    interval: 30,
+    from: start,
+    resourceIds: [staff],
     timezone: "Europe/Lisbon",
     to: end,
   });

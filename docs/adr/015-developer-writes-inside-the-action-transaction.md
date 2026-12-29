@@ -71,3 +71,7 @@ With Policies (ADR 014, checkpoint 7), "the instant the Policies saw" is concret
 ## Amendment (2026-11-20): `availability.set`'s context carries `resourceId`; Hooks see `also`'s context
 
 With Hooks (ADR 017, checkpoint 9a), `availability.set`'s `also` context gains `resourceId` (`{ tx, resourceId, rules, previous, now }`), as the Decision first intended, so a Hook's event is always `also`'s context plus `action`, with no exception. A `blocks.update` that changes nothing counts as a write for Hooks too: it runs them, as it runs `also`, with `block === previous`.
+
+## Amendment (2026-12-28): a Developer Field can matter to a Policy
+
+"Developer Fields don't affect scheduling" holds only for fields no Policy names in `requiresFields` (ADR 014, #321). Editing them directly with the ORM is still supported, but for a named field that edit runs no Policy.
