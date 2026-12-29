@@ -25,6 +25,7 @@ import { attempt, promisedVerb } from "./promise-crossing.js";
 import type { ActionContext } from "./scheduler-service.js";
 import { isNamedTarget, matchesTarget } from "./target.js";
 import type { CalledTarget, PolicyTarget } from "./target.js";
+import { transactionStage } from "./transaction-stage.js";
 
 /** What a Policy's `load` gets besides fasti's reads: the candidate's Resource and range, and the unit's `now`. */
 export interface LoadArgs<S extends AnySchema> {
@@ -169,11 +170,11 @@ export function loadPolicies<S extends AnySchema>(
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases only which fields this loader takes.
     const args = withFields(ctx, fields) as LoadArgs<S> & ErasedFields;
 
-    return Effect.map(policy.load(reads, args), (data) => ({
-      data,
-      fields,
-      policy,
-    }));
+    const { load } = policy;
+
+    return transactionStage(() =>
+      Effect.map(load(reads, args), (data) => ({ data, fields, policy }))
+    );
   });
 }
 
@@ -298,22 +299,23 @@ export function enforcePolicies<
       resolveFields,
       candidate.action === "reschedule" ? candidate.previous : null
     ),
-    (loaded) => {
-      // SAFETY: each Violation carries the name and `check` result of one of `policies`.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- judge works over the erased registry.
-      const { violations, waived } = judge(loaded, candidate, relax) as {
-        readonly violations: ViolationOf<P>[];
-        readonly waived: ViolationOf<P>[];
-      };
+    (loaded) =>
+      transactionStage(() => {
+        // SAFETY: each Violation carries the name and `check` result of one of `policies`.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- judge works over the erased registry.
+        const { violations, waived } = judge(loaded, candidate, relax) as {
+          readonly violations: ViolationOf<P>[];
+          readonly waived: ViolationOf<P>[];
+        };
 
-      const [first, ...rest] = violations;
+        const [first, ...rest] = violations;
 
-      return first === undefined
-        ? Effect.succeed(waived)
-        : Effect.fail<PolicyViolation<ViolationOf<P>>>({
-            _tag: "PolicyViolation",
-            violations: [first, ...rest],
-          });
-    }
+        return first === undefined
+          ? Effect.succeed(waived)
+          : Effect.fail<PolicyViolation<ViolationOf<P>>>({
+              _tag: "PolicyViolation",
+              violations: [first, ...rest],
+            });
+      })
   );
 }

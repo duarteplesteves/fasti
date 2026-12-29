@@ -176,11 +176,9 @@ export function buildHook<S extends AnySchema, Tx, BE, R>(
       // A plain-JS handler can still fail: treat that as a defect and roll back.
       run: (event, locked) =>
         Effect.orDie(
-          Effect.suspend(() =>
-            // SAFETY: writeUnit passes the matching Action's event without its transaction.
-            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
-            run({ ...event, tx: locked.tx } as HookEvent<S, Tx>)
-          )
+          // SAFETY: writeUnit passes the matching Action's event without its transaction.
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
+          run({ ...event, tx: locked.tx } as HookEvent<S, Tx>)
         ),
       when: hook.when,
     }));

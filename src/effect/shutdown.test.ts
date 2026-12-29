@@ -18,6 +18,7 @@ import { blocks, column, defineSchema } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import { uuidIdResources } from "../test-utils/conformance-schemas.js";
 import { promiseNotes } from "../test-utils/promise-notes-plugin.js";
+import { at, barrier, pass, slot } from "../test-utils/write-lifetime.js";
 import { Scheduler, defineHook } from "./index.js";
 import type { TxOf } from "./index.js";
 
@@ -42,34 +43,10 @@ class Mailer extends Context.Service<
   { readonly send: (id: string) => Effect.Effect<void> }
 >()("test/ShutdownMailer") {}
 
-/** `hours` from 09:00 Monday 3 June 2030 UTC, as Instants. */
-function at(hours: number): Temporal.Instant {
-  return Temporal.Instant.from("2030-06-03T09:00:00Z").add({ hours });
-}
-
-const slot = { end: at(1), resourceId: room, start: at(0) };
-
 /** The defect a write dies with once shutdown has begun. */
 const closing = /after its Scheduler Layer began to close/u;
 
 const later = { end: at(3), resourceId: room, start: at(2) };
-
-/** Holds whoever calls `hold` until `release`; `reached` resolves once someone does. */
-function barrier() {
-  const reached = Promise.withResolvers<undefined>();
-  const released = Promise.withResolvers<undefined>();
-
-  return {
-    hold: async () => {
-      reached.resolve(undefined);
-      await released.promise;
-    },
-    reached: reached.promise,
-    release: () => {
-      released.resolve(undefined);
-    },
-  };
-}
 
 /** `params` with an `also` that holds at `gate`, the Booking already written, then Vetoes. */
 function vetoing(params: typeof slot, gate: ReturnType<typeof barrier>) {
@@ -78,11 +55,6 @@ function vetoing(params: typeof slot, gate: ReturnType<typeof barrier>) {
     also: () =>
       Effect.andThen(Effect.promise(gate.hold), Effect.fail("no" as const)),
   };
-}
-
-/** Does nothing: a unit or Hook nobody holds. */
-async function pass(): Promise<void> {
-  await Promise.resolve();
 }
 
 /** Wrap `inner` so each unit records its start and end into `events`, and runs `inUnit` once it has the lock. */

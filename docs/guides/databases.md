@@ -333,7 +333,19 @@ Other precisions of the Temporal types work too, as before. A type that reads as
 - **The lock** is the same advisory lock as the Drizzle Postgres Adapter's, so units through either on one Resource exclude each other.
 - **Isolation and retries** are the same too: `READ COMMITTED`, and a unit that fails with a serialization failure or deadlock reruns whole, `also` included, up to 3 attempts. `tx` is Prisma's own transaction.
 - **Waiting for the lock** has no limit from fasti by default, but it counts towards Prisma's `transactionOptions: { timeout }`. Set a shorter [`resourceLockTimeoutMs`](#waiting-for-the-lock) to tell that wait from other failures.
+- **Prisma's transaction deadline** is [below](#when-prismas-transaction-times-out).
 - **Indexes.** The models declare the same [indexes](#indexes), under the same names: plan a migration after upgrading.
+
+### When Prisma's transaction times out
+
+Prisma's `transactionOptions: { timeout }` limits the whole transaction: the wait for the lock, your Policies, `also` and in-transaction Hooks. Past it:
+
+- **The Action fails at once** with an `AdapterError`: its `reason` is `"Unknown"`, and its `cause` is Prisma's error, with `code: "RUNTIME.TRANSACTION_TIMEOUT"`. Nothing is saved, no after-commit Hook runs, and fasti doesn't retry.
+- **Code of yours that is already running isn't stopped.** JavaScript can't cancel a Promise, so an `also` or Hook that was running carries on until it settles, though the Action has already failed. Its writes through `tx` are refused, and what it returns or throws is ignored. Anything it does outside `tx` still happens.
+- **Nothing starts after it**: no further Policy, Plugin busy time, `also` or in-transaction Hook.
+- **In the Effect form, releasing the Layer waits for that code**, so it never loses the services it uses: see [Shutdown](./effect.md#shutdown). In the plain form, disconnecting is up to you: a failed Action's `also` or Hook may still be running.
+
+Give the calls you make in `also` and in Hooks their own timeouts, shorter than Prisma's.
 
 ### The backstop on Prisma
 

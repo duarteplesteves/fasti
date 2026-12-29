@@ -190,7 +190,7 @@ Interrupting the fiber doesn't cancel a unit of work already running in the Adap
 A write may outlive the request that started it, but not the Scheduler Layer it runs on. Releasing the Layer:
 
 1. refuses new writes: one started from then on dies, before it takes the Resource Lock. That includes a write an after-commit Hook makes;
-2. waits for every write already running to commit or roll back, and for its after-commit Hooks;
+2. waits for every write already running to commit or roll back, and for its after-commit Hooks. That includes a write that already failed on [Prisma's transaction deadline](./databases.md#when-prismas-transaction-times-out) while its Policy, `also` or Hook was still running: the Action fails at the deadline, but the Layer waits for that code to settle;
 3. releases what your Hooks and Policies acquired, and the Layers you provided to them.
 
 There is nothing to call or configure. The wait covers writes only: finish your own reads and other queries before you disconnect the database.
@@ -234,7 +234,7 @@ For the same reason, a Layer provided per request makes that request wait for it
 
 ### Work that never finishes
 
-The wait has no time limit: a Hook that never settles holds shutdown open. Set timeouts on your database and on the services your Hooks call, and let your host kill the process at its own deadline. Don't await the release of the Layer from inside a Hook: each would wait for the other.
+The wait has no time limit: a Hook that never settles holds shutdown open, even after its transaction timed out. Set timeouts on your database and on the services your Hooks call, and let your host kill the process at its own deadline. Don't await the release of the Layer from inside a Hook: each would wait for the other.
 
 Waiting isn't durability: a crash or a kill still loses after-commit Hooks. See [When it must never be lost](./hooks.md#when-it-must-never-be-lost).
 

@@ -11,6 +11,7 @@ import type { AnyPlainPolicyOf, UniqueNames } from "./policy.js";
 import { exitToResult } from "./promise-crossing.js";
 import { bindActions, prepareScheduler } from "./scheduler-service.js";
 import type { SchedulerActions } from "./scheduler-service.js";
+import { transactionPromise } from "./transaction-stage.js";
 import { PlainHandler } from "./write-diagnostics.js";
 import type { DiagnosticHandler, WriteOptions } from "./write-diagnostics.js";
 import { appHook } from "./write-unit.js";
@@ -66,7 +67,7 @@ function effectParams<P>(params: P): P {
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- as in PlainAlso.
     also: (ctx: unknown) =>
       Effect.flatMap(
-        Effect.promise(async () => await also(ctx)),
+        transactionPromise(async () => await also(ctx)),
         (result) =>
           result.ok ? Effect.succeed(result.value) : Effect.fail(result.error)
       ),
@@ -127,7 +128,11 @@ export function createScheduler<
   const context = prepareScheduler(params.schema, params.adapter, policies);
 
   const { base, plugins } = bindActions(
-    context(hooks.map(appHook<S, Tx>), policies.map(appPolicy<S>), Effect.void)
+    context(
+      hooks.map(appHook<S, Tx>),
+      policies.map(appPolicy<S>),
+      Effect.succeed({})
+    )
   );
 
   const actions = {

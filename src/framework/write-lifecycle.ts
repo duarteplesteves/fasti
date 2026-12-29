@@ -1,8 +1,11 @@
 import { Effect, Fiber } from "effect";
 import type { Scope } from "effect";
 
-/** Admits the current fiber as a write unit, or dies once the scheduler that owns it is closing. The plain form's is `Effect.void`: it has no Layer to release. */
-export type AdmitWrite = Effect.Effect<void>;
+/** Register the Adapter's callback on the same admission as its write, even if shutdown has begun. */
+export type CallbackOptions = Pick<Effect.RunOptions, "onFiberStart">;
+
+/** Admit a write and return its callback registration, or die once the Scheduler is closing. */
+export type AdmitWrite = Effect.Effect<CallbackOptions>;
 
 /**
  * Track the write units of one Scheduler Layer build, and make closing its Scope wait for them (ADR 017).
@@ -12,6 +15,15 @@ export type AdmitWrite = Effect.Effect<void>;
 export const makeWriteAdmission: Effect.Effect<AdmitWrite, never, Scope.Scope> =
   Effect.flatMap(Effect.scope, (scope) => {
     const pending = new Set<Fiber.Fiber<unknown, unknown>>();
+
+    function track(fiber: Fiber.Fiber<unknown, unknown>): void {
+      pending.add(fiber);
+      fiber.addObserver(() => {
+        pending.delete(fiber);
+      });
+    }
+
+    const admitted = Effect.succeed({ onFiberStart: track });
 
     // One synchronous step: a unit is registered before the Scope closes, or refused.
     const admitWrite: AdmitWrite = Effect.withFiber((fiber) => {
@@ -23,16 +35,20 @@ export const makeWriteAdmission: Effect.Effect<AdmitWrite, never, Scope.Scope> =
         );
       }
 
-      pending.add(fiber);
-      fiber.addObserver(() => {
-        pending.delete(fiber);
-      });
+      track(fiber);
 
-      return Effect.void;
+      return admitted;
     });
 
     return Effect.as(
-      Effect.addFinalizer(() => Fiber.awaitAll(pending)),
+      Effect.addFinalizer(() =>
+        Effect.gen(function* drain() {
+          // A write waiting for the lock may start its callback after awaitAll took its snapshot.
+          while (pending.size > 0) {
+            yield* Fiber.awaitAll(pending);
+          }
+        })
+      ),
       admitWrite
     );
   });

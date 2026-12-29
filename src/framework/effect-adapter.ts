@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, Result as EffectResult } from "effect";
+import { Cause, Context, Effect, Exit, Result as EffectResult } from "effect";
 
 import type {
   AdapterReads,
@@ -24,6 +24,8 @@ import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { AdapterError, isAdapterError } from "./errors.js";
 import type { AdapterErrorReason } from "./errors.js";
+import { TransactionFailure, transactionStage } from "./transaction-stage.js";
+import type { CallbackOptions } from "./write-lifecycle.js";
 
 /** The Adapter's reads, as Effects that fail with {@link AdapterError}. */
 export interface EffectReads<S extends AnySchema> {
@@ -82,6 +84,7 @@ export interface EffectAdapter<S extends AnySchema, Tx> extends EffectReads<S> {
   /** Run `work` under the Resource Lock, with the caller's services (so its `Clock` too); the unit commits iff `work` succeeds (Invariant 3). */
   readonly withResourceLock: <A, E, R>(
     resourceId: ResourceIdOf<S>,
+    callbacks: CallbackOptions,
     work: (locked: EffectLocked<S, Tx>) => Effect.Effect<A, E, R>
   ) => Effect.Effect<A, E | AdapterError, R>;
 }
@@ -111,40 +114,53 @@ function lockReason(cause: unknown): AdapterErrorReason {
 }
 
 function liftReads<S extends AnySchema>(
-  raw: AdapterReads<S> & RecordReads<S>
+  raw: AdapterReads<S> & RecordReads<S>,
+  verb: <A>(run: () => Promise<A>) => Effect.Effect<A, AdapterError> = attempt
 ): EffectReads<S> {
   return {
-    getRecord: (table, id) =>
-      attempt(async () => await raw.getRecord(table, id)),
+    getRecord: (table, id) => verb(async () => await raw.getRecord(table, id)),
     listRecords: (table, query) =>
-      attempt(async () => await raw.listRecords(table, query)),
-    getBooking: (id) => attempt(async () => await raw.getBooking(id)),
-    listBookings: (query) => attempt(async () => await raw.listBookings(query)),
+      verb(async () => await raw.listRecords(table, query)),
+    getBooking: (id) => verb(async () => await raw.getBooking(id)),
+    listBookings: (query) => verb(async () => await raw.listBookings(query)),
   };
 }
 
 function liftLocked<S extends AnySchema, Tx>(
-  raw: LockedAdapter<S, Tx, VerbGroup>
+  raw: LockedAdapter<S, Tx, VerbGroup>,
+  check: () => Error | null
 ): EffectLocked<S, Tx> {
+  function verb<A>(run: () => Promise<A>) {
+    return attempt(async () => {
+      const failure = check();
+
+      if (failure !== null) {
+        throw failure;
+      }
+
+      return await run();
+    });
+  }
+
   return {
-    ...liftReads(raw),
+    ...liftReads(raw, verb),
     tx: raw.tx,
     insertBooking: (booking) =>
-      attempt(async () => await raw.insertBooking(booking)),
+      verb(async () => await raw.insertBooking(booking)),
     insertRecord: (table, record) =>
-      attempt(async () => {
+      verb(async () => {
         await raw.insertRecord(table, record);
       }),
     updateRecord: (table, params) =>
-      attempt(async () => await raw.updateRecord(table, params)),
+      verb(async () => await raw.updateRecord(table, params)),
     deleteRecord: (table, id) =>
-      attempt(async () => await raw.deleteRecord(table, id)),
+      verb(async () => await raw.deleteRecord(table, id)),
     replaceRecords: (table, params) =>
-      attempt(async () => {
+      verb(async () => {
         await raw.replaceRecords(table, params);
       }),
     updateBooking: (params) =>
-      attempt(async () => await raw.updateBooking(params)),
+      verb(async () => await raw.updateBooking(params)),
   };
 }
 
@@ -180,19 +196,33 @@ export function liftAdapter<S extends AnySchema, Tx>(
     ...liftReads(raw),
     withResourceLock: <A, E, R>(
       resourceId: ResourceIdOf<S>,
+      callbacks: CallbackOptions,
       work: (locked: EffectLocked<S, Tx>) => Effect.Effect<A, E, R>
     ) =>
       Effect.flatMap(Effect.context<R>(), (services) =>
         Effect.flatten(
-          attempt(async (): Promise<Exit.Exit<A, E>> => {
-            let failure: Exit.Exit<A, E> | undefined;
+          attempt(async (): Promise<Exit.Exit<A, E | AdapterError>> => {
+            let failure: Exit.Exit<A, E | AdapterError> | undefined;
             let thrown: unknown;
+            // The Adapter can reject on a deadline while its callback still runs (ADR 017).
+            let ended = false;
             const rollback = new Error("fasti: the unit of work failed");
 
             try {
               return await raw.withResourceLock(resourceId, async (locked) => {
-                const exit = await Effect.runPromiseExitWith(services)(
-                  work(liftLocked(locked))
+                function check(): Error | null {
+                  return ended || locked.expired?.() === true
+                    ? new Error(
+                        "fasti: the transaction ended before its work finished"
+                      )
+                    : null;
+                }
+
+                const exit = await Effect.runPromiseExitWith(
+                  Context.add(services, TransactionFailure, check)
+                )(
+                  transactionStage(() => work(liftLocked(locked, check))),
+                  callbacks
                 );
 
                 if (Exit.isFailure(exit)) {
@@ -211,6 +241,8 @@ export function liftAdapter<S extends AnySchema, Tx>(
               }
 
               throw error;
+            } finally {
+              ended = true;
             }
           }, lockReason)
         )

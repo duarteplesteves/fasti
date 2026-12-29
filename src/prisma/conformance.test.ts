@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
+import {
+  setImmediate as turn,
+  setTimeout as sleep,
+} from "node:timers/promises";
 
 import { defineContract } from "@prisma/orm-postgres/contract-builder";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { Effect } from "effect";
 import {
   assert,
   afterAll,
@@ -53,6 +57,11 @@ import {
   withInstants,
 } from "../test-utils/prisma.js";
 import { issuePaths, unwrap } from "../test-utils/results.js";
+import {
+  barrier,
+  bounded,
+  deadlineHost,
+} from "../test-utils/write-lifetime.js";
 import { conformanceCases, runCase, testAdapter } from "../testing/index.js";
 import type { TestAdapterParams, TxProbe } from "../testing/index.js";
 import { prismaModels } from "./models.js";
@@ -1077,6 +1086,93 @@ describe.skipIf(url === undefined).each(sources)(
             })
           ).resolves.toMatchObject(timedOut);
         });
+
+        it.each(["also", "Hook"])(
+          "drains a callback still in %s before the Layer releases a Hook's resources",
+          async (stage) => {
+            const adapter = prismaAdapter(
+              prismaOn(contract, database.pool, 1500)
+            );
+
+            const gate = barrier();
+            let held = false;
+
+            async function hold(current: "also" | "Hook"): Promise<void> {
+              if (current === stage && !held) {
+                held = true;
+                await gate.hold();
+              }
+            }
+
+            const { scheduler, events, close } = await deadlineHost(
+              uuidIdSchema,
+              adapter,
+              "plain",
+              async () => {
+                await hold("Hook");
+              }
+            );
+
+            const requested = {
+              ...params,
+              also: () =>
+                Effect.promise(async () => {
+                  await hold("also");
+                  events.push("also ended");
+                }),
+            };
+
+            async function stored(): Promise<number | null> {
+              const { rowCount } = await database.pool.query(
+                `select 1 from "${uuidIdSchema.names.tables.booking}"`
+              );
+
+              return rowCount;
+            }
+
+            try {
+              const failure = Effect.runPromise(
+                Effect.flip(scheduler.book(requested))
+              );
+
+              await Promise.all([
+                gate.reached,
+                expect(bounded(failure)).resolves.toMatchObject(timedOut.error),
+              ]);
+
+              await expect(stored()).resolves.toBe(0);
+
+              // A new write gets the same lock while the failed callback is still held.
+              await bounded(Effect.runPromise(scheduler.book(requested)));
+              const closed = close();
+              await turn();
+
+              expect(events).not.toContain("released");
+
+              gate.release();
+              await closed;
+
+              const before =
+                stage === "Hook" ? ["also ended", "first Hook started"] : [];
+
+              expect(events).toStrictEqual([
+                ...before,
+                "also ended",
+                "first Hook started",
+                "first Hook ended",
+                "second Hook",
+                "after commit",
+                stage === "Hook" ? "first Hook ended" : "also ended",
+                "released",
+                "closed",
+              ]);
+              await expect(stored()).resolves.toBe(1);
+            } finally {
+              gate.release();
+              await close();
+            }
+          }
+        );
       });
     });
 

@@ -5,6 +5,7 @@ import {
   Exit,
   Fiber,
   Result as EffectResult,
+  Scheduler,
   pipe,
 } from "effect";
 
@@ -18,6 +19,11 @@ import type { AnyHookOf, Committed, HookEvent } from "./hook.js";
 import { RowAttempt, isRetry } from "./row-retry.js";
 import type { ActionContext } from "./scheduler-service.js";
 import type { CalledTarget } from "./target.js";
+import {
+  TransactionFailure,
+  transactionPromise,
+  transactionStage,
+} from "./transaction-stage.js";
 import { failureKind, report } from "./write-diagnostics.js";
 import type { Diagnostic } from "./write-diagnostics.js";
 
@@ -87,7 +93,7 @@ export function appHook<S extends AnySchema, Tx>(
     return {
       applies,
       run: (event, locked) =>
-        Effect.promise(async () => {
+        transactionPromise(async () => {
           // SAFETY: `event` with `tx` is the Action's HookEvent; the generic C in writeUnit can't be tied to the Action's name.
           // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see above.
           await hook.run({ ...event, tx: locked.tx } as HookEvent<S, Tx>);
@@ -190,7 +196,8 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
   also: EffectAlso<C, Tx, R> | undefined
 ): WriteEffect<V, E, R> {
   const detached = Effect.gen(function* writeUnitObserved() {
-    yield* ctx.admitWrite;
+    const { resourceId } = site;
+    const options = yield* ctx.admitWrite;
 
     const rowAttempt = yield* RowAttempt;
 
@@ -203,7 +210,7 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
     let callbackCount = 0;
     let firstEntryMs: number | undefined;
 
-    const unit = ctx.adapter.withResourceLock(site.resourceId, (locked) =>
+    const unit = ctx.adapter.withResourceLock(resourceId, options, (locked) =>
       Effect.gen(function* writeUnitRun() {
         // Read once, first: the work, `also` and the Hooks see the same `now`.
         const now = Temporal.Instant.fromEpochMilliseconds(
@@ -212,21 +219,26 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
 
         const elapsedMs = yield* msSince(startedAt);
 
-        callbackCount += 1;
-        firstEntryMs ??= elapsedMs;
+        // Keep the entry count and its synchronous report together: neither may follow the terminal diagnostic.
+        const callbackAttempt = callbackCount + 1;
+        yield* Effect.provideService(
+          transactionStage(() => {
+            callbackCount = callbackAttempt;
+            firstEntryMs ??= elapsedMs;
 
-        // By value: a rerun counts up before the committed attempt's Hooks run.
-        const callbackAttempt = callbackCount;
+            return report({
+              ...common,
+              callbackAttempt,
+              elapsedMs,
+              outcome: "entered",
+              phase: "transactionEntry",
+            });
+          }),
+          Scheduler.PreventSchedulerYield,
+          true
+        );
 
-        yield* report({
-          ...common,
-          callbackAttempt,
-          elapsedMs,
-          outcome: "entered",
-          phase: "transactionEntry",
-        });
-
-        const outcome = yield* work(locked, now);
+        const outcome = yield* transactionStage(() => work(locked, now));
 
         if (outcome._tag === "NoOp") {
           return {
@@ -239,16 +251,18 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
         const value =
           also === undefined
             ? outcome.value
-            : yield* also({ ...outcome.context, now, tx: locked.tx }).pipe(
-                // A failure fails the unit, so the Adapter rolls fasti's write back.
-                Effect.mapError((reason): Vetoed<unknown> => ({
-                  _tag: "Vetoed",
-                  reason,
-                })),
-                Effect.map((alsoValue) =>
-                  outcome.value === undefined
-                    ? { also: alsoValue }
-                    : { ...outcome.value, also: alsoValue }
+            : yield* transactionStage(() =>
+                also({ ...outcome.context, now, tx: locked.tx }).pipe(
+                  // A failure fails the unit, so the Adapter rolls fasti's write back.
+                  Effect.mapError((reason): Vetoed<unknown> => ({
+                    _tag: "Vetoed",
+                    reason,
+                  })),
+                  Effect.map((alsoValue) =>
+                    outcome.value === undefined
+                      ? { also: alsoValue }
+                      : { ...outcome.value, also: alsoValue }
+                  )
                 )
               );
 
@@ -259,12 +273,12 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
         // Each Action's Done context is its `also` context without `tx`/`now`: with these, its HookEvent minus `tx`.
         const event = { ...outcome.context, action: site.action, now };
 
-        // A throw is a defect: it rolls the unit back, and the Action rejects with it.
+        // A Plugin's Hook can start on the call itself. A throw rolls the unit back.
         yield* pipe(
           applying,
           Effect.forEach((hook) =>
             hook.when === "inTransaction"
-              ? hook.run(event, locked)
+              ? transactionStage(() => hook.run(event, locked))
               : Effect.void
           )
         );
@@ -312,14 +326,19 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
       Effect.provideService(RowAttempt, null)
     );
 
-    yield* Effect.provideService(afterCommit, RowAttempt, null);
+    // A nested write's after-commit Hooks don't belong to the calling transaction.
+    yield* Effect.provideService(
+      Effect.provideService(afterCommit, RowAttempt, null),
+      TransactionFailure,
+      TransactionFailure.defaultValue()
+    );
 
     return value;
   });
 
+  // Interrupting the caller stops the wait only. The Layer tracks the unit and its callback independently (ADR 017).
   return detached.pipe(
     Effect.annotateLogs({ action: site.action }),
-    // Detached: interrupting the caller stops the wait, not the unit or its after-commit Hooks (ADR 017). Admitted on this fiber, so only its exit ends the admission.
     Effect.forkDetach,
     Effect.flatMap(Fiber.join)
   );

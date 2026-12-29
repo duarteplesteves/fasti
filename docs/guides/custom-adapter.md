@@ -36,6 +36,7 @@ What to get right:
 
 - **The lock.** Reads inside it must see everything committed before it was granted, so on Postgres run it at `READ COMMITTED`. Writes exist only on the handle passed into that unit of work.
 - **Expected outcomes are values**: `conflict`, `changed` and `missing` are returned. Anything else rejects with an `Error`, carrying your driver's error as `cause` when the driver failed.
+- **Deadlines.** If your client can end a transaction while `work` still runs, as Prisma's timeout does, add `expired: () => boolean` to the handle: `true` once it has. fasti then starts no further Policy, Plugin busy time, `also` or Hook. `withResourceLock` can reject right away, but don't run `work` again before the first run has settled. If your client always waits for `work`, leave `expired` out.
 - **Logical names.** Records use fasti's names (`start`, `"booked"`); map them to your columns and stored values inside the Adapter.
 - **Indexes.** Index each table on its Resource id, `start` and `end` (the Resource id alone when untimed), as fasti's own are: most reads ask for one Resource's rows in a range, some while holding the lock.
 - **A pool.** `findSlots` makes its reads at once, so use a connection pool rather than one connection.
