@@ -61,11 +61,15 @@ export type TransitionCandidate<
     }
   : never;
 
+interface ActionCandidates<S extends AnySchema> {
+  readonly book: BookCandidate<S>;
+  readonly reschedule: RescheduleCandidate<S>;
+  readonly cancel: CancelCandidate<S>;
+}
+
 /** One candidate per call, discriminated on `action`. */
 export type Candidate<S extends AnySchema> =
-  | BookCandidate<S>
-  | RescheduleCandidate<S>
-  | CancelCandidate<S>
+  | ActionCandidates<S>[BookingActionName]
   | TransitionCandidate<S>;
 
 /** Each declared edge (never into `cancelled`) on its own: one `{ from, to }` per pair. */
@@ -95,7 +99,7 @@ export type CandidateFor<
   S extends AnySchema,
   T extends PolicyTarget<S>,
 > = T extends BookingActionName
-  ? Extract<Candidate<S>, { readonly action: T }>
+  ? ActionCandidates<S>[T]
   : TransitionCandidate<S, EdgesOf<S, T>>;
 
 /** The names of the Booking Developer Fields of `S`: what `requiresFields` takes. */
