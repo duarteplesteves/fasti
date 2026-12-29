@@ -16,7 +16,10 @@ import {
   isPgTransient,
   parseLockTimeout,
 } from "../../adapter/postgres-lock.js";
-import type { PostgresAdapterOptions } from "../../adapter/postgres-lock.js";
+import type {
+  LockStatements,
+  PostgresAdapterOptions,
+} from "../../adapter/postgres-lock.js";
 import { retryTransient } from "../../adapter/retry.js";
 import { noOverlapConstraint } from "../../schema/backstop-sql.js";
 import type { AnySchema } from "../../schema/define-schema.js";
@@ -119,6 +122,46 @@ async function compareAndSet(
     .returning({ id: col(t, "id") });
 
   return updated.length === 1;
+}
+
+/** The Resource Lock statements on this transaction. */
+function lockStatements(
+  tx: AnyPgDatabase,
+  id: string,
+  uuidIds: boolean
+): LockStatements {
+  return {
+    limitWait: async (ms) =>
+      await query("withResourceLock", async () => {
+        // The new value is computed from `setting`, so the old one is read first.
+        const [row] = await tx
+          .select({
+            previous: sql<string>`setting`,
+            applied: sql<string>`set_config('lock_timeout', least(nullif(setting::int4, 0), ${ms}::int4)::text, true)`,
+          })
+          .from(sql`pg_catalog.pg_settings`)
+          .where(sql`name = 'lock_timeout'`);
+
+        return row;
+      }),
+    lock: async () => {
+      await query("withResourceLock", async () => {
+        // A uuid hashes in Postgres's spelling: `A0EE…` and `a0ee…` are one Resource, so one lock.
+        const key = uuidIds ? sql`(${id}::uuid)::text` : sql`${id}::text`;
+
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int4, hashtext(${key}))`
+        );
+      });
+    },
+    restoreWait: async (previous) => {
+      await query("withResourceLock", async () => {
+        await tx.execute(
+          sql`select set_config('lock_timeout', ${previous}::text, true)`
+        );
+      });
+    },
+  };
 }
 
 /** Params of {@link createDrizzleAdapter}. */
@@ -316,44 +359,10 @@ export function createDrizzleAdapter<DB extends AnyPgDatabase>(
             async (tx) => {
               if (lock) {
                 // The Resource Lock (I2): held until COMMIT or ROLLBACK, so the transaction ending releases it.
-                await acquireResourceLock(lockTimeoutMs, {
-                  limitWait: async (ms) =>
-                    await query("withResourceLock", async () => {
-                      // The new value is computed from `setting`, so the old one is read first.
-                      const [row] = await tx
-                        .select({
-                          previous: sql<string>`setting`,
-                          applied: sql<string>`set_config('lock_timeout', least(nullif(setting::int4, 0), ${ms}::int4)::text, true)`,
-                        })
-                        .from(sql`pg_catalog.pg_settings`)
-                        .where(sql`name = 'lock_timeout'`);
-
-                      if (row === undefined) {
-                        throw new Error("no lock_timeout in pg_settings");
-                      }
-
-                      return row.previous;
-                    }),
-                  lock: async () => {
-                    await query("withResourceLock", async () => {
-                      // A uuid hashes in Postgres's spelling: `A0EE…` and `a0ee…` are one Resource, so one lock.
-                      const key = uuidIds
-                        ? sql`(${String(lockedId)}::uuid)::text`
-                        : sql`${String(lockedId)}::text`;
-
-                      await tx.execute(
-                        sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int4, hashtext(${key}))`
-                      );
-                    });
-                  },
-                  restoreWait: async (previous) => {
-                    await query("withResourceLock", async () => {
-                      await tx.execute(
-                        sql`select set_config('lock_timeout', ${previous}::text, true)`
-                      );
-                    });
-                  },
-                });
+                await acquireResourceLock(
+                  lockTimeoutMs,
+                  lockStatements(tx, String(lockedId), uuidIds)
+                );
               }
 
               /**

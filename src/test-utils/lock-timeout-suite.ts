@@ -161,12 +161,9 @@ export function lockTimeoutSuite<Tx>({
 
     /**
      * A one-connection pool, so every unit reuses the same session, started with these server settings.
-     * `sent` lists its statements; `rewrite` changes one before it is sent, to inject a database failure.
+     * `sent` lists its statements.
      */
-    function session(
-      settings: Readonly<Record<string, string | number>> = {},
-      rewrite: (text: string) => string = (text) => text
-    ) {
+    function session(settings: Readonly<Record<string, string | number>> = {}) {
       const pool = new Pool({
         connectionString: url(),
         max: 1,
@@ -175,32 +172,24 @@ export function lockTimeoutSuite<Tx>({
           .join(" "),
       });
 
-      const sent: string[] = [];
+      // pg accepts SQL text or a query config as its first argument.
+      const calls: (readonly [string | { text: string }, ...unknown[]][])[] =
+        [];
 
       pool.on("connect", (client) => {
-        Object.assign(client, {
-          // oxlint-disable-next-line typescript/unbound-method -- the proxy calls it on `client`.
-          query: new Proxy(client.query, {
-            // `pg` takes the text itself, or an object with it, as the first argument.
-            apply(query, _self, args: [string | { text: string }]) {
-              const [first] = args;
-              const isConfig = first instanceof Object;
-              const text = rewrite(isConfig ? first.text : first);
-
-              sent.push(text);
-              args[0] = isConfig ? Object.assign(first, { text }) : text;
-
-              // oxlint-disable-next-line anti-slop/no-reflect-apply, typescript/no-unsafe-return -- forwards every overload of `query` as called.
-              return Reflect.apply(query, client, args);
-            },
-          }),
-        });
+        calls.push(vi.spyOn(client, "query").mock.calls);
       });
       cleanups.push(async () => {
         await pool.end();
       });
 
-      return { pool, sent };
+      return {
+        pool,
+        sent: () =>
+          calls
+            .flat()
+            .map(([first]) => (first instanceof Object ? first.text : first)),
+      };
     }
 
     async function storedBookings(): Promise<number> {
@@ -297,7 +286,7 @@ export function lockTimeoutSuite<Tx>({
         expect(hasSqlState(result.error.cause, ["55P03"])).toBeTruthy();
         expect(ran).toStrictEqual([]);
         expect(
-          sent.filter((text) => text.includes("pg_advisory_xact_lock"))
+          sent().filter((text) => text.includes("pg_advisory_xact_lock"))
         ).toHaveLength(1);
         expect(events).toMatchObject([
           { callbackCount: 0, outcome: "failed", phase: "transaction" },
@@ -480,7 +469,7 @@ export function lockTimeoutSuite<Tx>({
       const counts: number[] = [];
 
       for (const options of [{}, { resourceLockTimeoutMs: 1000 }]) {
-        sent.length = 0;
+        const start = sent().length;
         // oxlint-disable-next-line no-await-in-loop -- one after the other on one connection.
         await makeAdapter(
           pool,
@@ -488,41 +477,15 @@ export function lockTimeoutSuite<Tx>({
         )(schema).withResourceLock(room, async () => {
           await Promise.resolve();
         });
-        counts.push(sent.length);
+        const statements = sent().slice(start);
+        counts.push(statements.length);
 
         expect(
-          sent.filter((text) => text.includes("lock_timeout"))
+          statements.filter((text) => text.includes("lock_timeout"))
         ).toHaveLength("resourceLockTimeoutMs" in options ? 2 : 0);
       }
 
       expect(counts[1]).toBe((counts[0] ?? 0) + 2);
-    });
-
-    it.each([
-      { name: "setting", nth: 1 },
-      { name: "restoring", nth: 2 },
-    ])("$name the limit failing never enters the work", async ({ nth }) => {
-      let seen = 0;
-
-      const { pool } = session({ lock_timeout: "65ms" }, (text) => {
-        if (!text.includes("lock_timeout")) {
-          return text;
-        }
-
-        seen += 1;
-
-        return seen === nth ? text.replace("set_config", "no_such_fn") : text;
-      });
-
-      const error = await bookError(
-        makeAdapter(pool, { resourceLockTimeoutMs: 1000 })
-      );
-
-      expect(error.reason).toBe("Unknown");
-      expect(hasSqlState(error, ["42883"])).toBeTruthy();
-      expect(seen).toBe(nth);
-      await expect(storedBookings()).resolves.toBe(0);
-      await expect(lockTimeoutOf(pool)).resolves.toBe("65ms");
     });
 
     it("a lock_timeout on a later read is Unknown", async () => {

@@ -39,6 +39,14 @@ export function isPgTransient(error: unknown): boolean {
 /** The largest `lock_timeout` Postgres takes, in milliseconds. */
 const MAX_LOCK_TIMEOUT_MS = 2_147_483_647;
 
+declare const timeoutBrand: unique symbol;
+
+type LockTimeoutMs = number & { readonly [timeoutBrand]: true };
+
+function isLockTimeoutMs(ms: number): ms is LockTimeoutMs {
+  return Number.isInteger(ms) && ms >= 1 && ms <= MAX_LOCK_TIMEOUT_MS;
+}
+
 /** Options of the Postgres Adapters. */
 export interface PostgresAdapterOptions {
   /**
@@ -56,11 +64,8 @@ export interface PostgresAdapterOptions {
  */
 export function parseLockTimeout({
   resourceLockTimeoutMs: ms,
-}: PostgresAdapterOptions): number | undefined {
-  if (
-    ms !== undefined &&
-    !(Number.isInteger(ms) && ms >= 1 && ms <= MAX_LOCK_TIMEOUT_MS)
-  ) {
+}: PostgresAdapterOptions): LockTimeoutMs | undefined {
+  if (ms !== undefined && !isLockTimeoutMs(ms)) {
     throw new RangeError(
       `resourceLockTimeoutMs must be a whole number of milliseconds from 1 to ${MAX_LOCK_TIMEOUT_MS}, got ${String(ms)}.`
     );
@@ -74,7 +79,9 @@ export interface LockStatements {
   /** Wait for the advisory lock. */
   readonly lock: () => Promise<void>;
   /** Lower the transaction's `lock_timeout` to `ms`, unless it is already shorter; resolves to the previous value, in milliseconds. */
-  readonly limitWait: (ms: number) => Promise<string>;
+  readonly limitWait: (
+    ms: LockTimeoutMs
+  ) => Promise<{ readonly previous: string } | undefined>;
   /** Set the transaction's `lock_timeout` back to `previous`. */
   readonly restoreWait: (previous: string) => Promise<void>;
 }
@@ -86,11 +93,19 @@ export interface LockStatements {
  * @returns A promise that resolves once the lock is held; when it rejects, the transaction must roll back.
  */
 export async function acquireResourceLock(
-  timeoutMs: number | undefined,
+  timeoutMs: LockTimeoutMs | undefined,
   { limitWait, lock, restoreWait }: LockStatements
 ): Promise<void> {
-  const previous =
-    timeoutMs === undefined ? undefined : await limitWait(timeoutMs);
+  let previous: string | undefined;
+
+  if (timeoutMs !== undefined) {
+    const setting = await limitWait(timeoutMs);
+    previous = setting?.previous;
+
+    if (previous === undefined) {
+      throw new Error("no lock_timeout in pg_catalog.pg_settings");
+    }
+  }
 
   try {
     await lock();
