@@ -74,7 +74,7 @@ An `AdapterError`'s `reason` is `"ResourceLockTimeout"` when a write gave up wai
 - **It isn't a conflict.** The time may well be free: fasti never got to look. Don't show it as taken.
 - **Nothing ran and nothing was saved** by that attempt: no Policy, `also` or Hook. The exception is your own: an Effect-native Policy whose `load` fails with an `AdapterError` from another call passes it on as it is.
 - **fasti doesn't retry it.** Whether to is up to you. `book` isn't idempotent: if you retry after other failures too, such as a lost connection, the first call may have been saved, so make sure a repeat can't book twice.
-- **`"Unknown"` can still be a wait for the lock.** When another deadline ends the wait first, such as Prisma's transaction timeout, fasti can't tell why, and neither can you from the elapsed time or a missing `transactionEntry` [event](#diagnostics).
+- **`"Unknown"` can still be a wait for the lock.** When another deadline ends the wait first, such as Prisma's transaction timeout, fasti can't tell why, and neither can you from the elapsed time, a low `callbackCount` or a missing `transactionEntry` [event](#diagnostics).
 - **Don't send the error to a client.** Its `cause` can hold SQL and ids. Send your own message.
 
 ## `findSlots`
