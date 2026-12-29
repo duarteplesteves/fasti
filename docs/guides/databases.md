@@ -11,6 +11,25 @@ fasti runs on your database, through an Adapter. It never changes your database 
 
 For anything else, [write your own](./custom-adapter.md).
 
+## Pass the root client
+
+`drizzleAdapter` and `prismaAdapter` take your root database client, never the `tx` of a transaction you opened. With Drizzle an inferred `tx` is a type error, and with Prisma any `tx` is. If one gets past the types, the Adapter throws a `TypeError` as soon as you create it:
+
+```typescript
+const scheduler = createScheduler({ schema, adapter: drizzleAdapter(db) });
+
+await db.transaction(async (tx) => {
+  drizzleAdapter(tx); // type error, and throws
+});
+```
+
+Inside your transaction, fasti's own would only be a savepoint, and releasing a savepoint isn't a commit:
+
+- **Your transaction can still roll back**, after the Action returned `ok` and the after-commit Hooks sent their emails.
+- **A savepoint can't change the isolation level.** On Postgres, the Resource Lock needs `READ COMMITTED`. Under an outer `REPEATABLE READ`, fasti would read an old snapshot and could book the same slot twice.
+
+To save your own rows with an Action, write them in its [`also`](./also.md). A root-client Action called inside your transaction isn't a substitute: it commits on its own connection, whatever your transaction does next, and can wait forever on rows your transaction has locked.
+
 ## Drizzle on Postgres
 
 Build the tables and let your own drizzle-kit migrate them. `references` is optional: it adds a foreign key to your own Resource table.

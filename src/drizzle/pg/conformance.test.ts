@@ -4,8 +4,8 @@ import { count, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import type { AnyPgTable } from "drizzle-orm/pg-core";
-import { integer, pgTable, uuid } from "drizzle-orm/pg-core";
+import type { AnyPgTable, PgAsyncDatabase } from "drizzle-orm/pg-core";
+import { integer, pgTable, uuid, withReplicas } from "drizzle-orm/pg-core";
 import { Effect } from "effect";
 import {
   assert,
@@ -21,6 +21,7 @@ import {
 } from "vitest";
 
 import { defineAdapter } from "../../adapter/contract.js";
+import type { Adapter } from "../../adapter/contract.js";
 import {
   Scheduler,
   defineHook as defineEffectHook,
@@ -44,6 +45,10 @@ import {
   uuidIdSchema,
 } from "../../test-utils/conformance-schemas.js";
 import { lockTimeoutSuite } from "../../test-utils/lock-timeout-suite.js";
+import {
+  lockVisibilityTest,
+  openTransactionSuite,
+} from "../../test-utils/open-transaction-suite.js";
 import { postgresUrl, testDatabase } from "../../test-utils/postgres.js";
 import type { TestDatabase } from "../../test-utils/postgres.js";
 import { issuePaths, unwrap } from "../../test-utils/results.js";
@@ -302,6 +307,41 @@ describe.skipIf(url === undefined)("drizzleAdapter on Postgres", () => {
     url: () => database.url,
   });
 
+  openTransactionSuite<Tx>({
+    adapterIn: (tx) =>
+      // @ts-expect-error an open transaction isn't a root client
+      drizzleAdapter(tx),
+    bookings: async () => await database.db.$count(tables.uuidBooking),
+    makeAdapter: () => drizzleAdapter(database.db),
+    name: "drizzleAdapter",
+    nested: async (tx, work) => {
+      await tx.transaction(work);
+    },
+    probe,
+    reset: async () => {
+      await database.db.execute(
+        sql`truncate ${tables.uuidBooking}, ${testProbe}`
+      );
+    },
+    transaction: async (work) => {
+      await database.db.transaction(work);
+    },
+  });
+
+  it("takes root clients of a wider type, and with replicas, with their `tx`", () => {
+    // oxlint-disable-next-line typescript/no-explicit-any -- any driver and relations, as an app's own helper may declare.
+    const wide: PgAsyncDatabase<any, any> = database.db;
+    const replicated = withReplicas(database.db, [database.db]);
+
+    expectTypeOf(drizzleAdapter(wide)).not.toBeAny();
+    expectTypeOf(drizzleAdapter(replicated)).toEqualTypeOf(
+      drizzleAdapter(database.db)
+    );
+    expectTypeOf(drizzleAdapter(database.db)).toEqualTypeOf<
+      Adapter<Tx, "records">
+    >();
+  });
+
   it("infers the same `tx` with options as without, and takes only a number", () => {
     expectTypeOf(
       drizzleAdapter(database.db, { resourceLockTimeoutMs: 1 })
@@ -326,6 +366,11 @@ describe.skipIf(url === undefined)("drizzleAdapter on Postgres", () => {
 
     afterAll(async () => {
       await strict?.drop();
+    });
+
+    lockVisibilityTest({
+      makeAdapter: (pool) => drizzleAdapter(drizzle({ client: pool })),
+      url: () => strict.url,
     });
 
     it.each(concurrencyCases.filter((c) => runsOn(c, textIdSchema)))(

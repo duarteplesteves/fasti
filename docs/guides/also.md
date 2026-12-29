@@ -47,6 +47,7 @@ It may be sync or async.
 - **It may run more than once.** The Drizzle and Prisma Postgres Adapters rerun the whole unit on a deadlock or serialization failure (`40P01`, `40001`), up to 3 attempts. When they run out, it fails as on the last attempt: an `AdapterError` if fasti's write failed, a rejection if `also` threw. So a deadlock hit by a query of yours rejects the promise.
 - **No emails or webhooks here**: they can't roll back. Send them from an after-commit [Hook](./hooks.md), or after the call returns `ok`. If one must never be lost, use [an outbox](./hooks.md#when-it-must-never-be-lost).
 - **Keep it fast.** It runs under the Resource Lock, so a slow `also` delays every other write to that Resource.
+- **Let fasti open the transaction.** You can't pass one of yours to an Adapter: it [takes only the root client](./databases.md#pass-the-root-client). Move the writes that belong with the Action into `also`.
 - **Don't call an Action inside it.** That's unsupported, and on the same Resource it deadlocks.
 
 ## What it gets

@@ -4,11 +4,42 @@ Every release is in the [changelog](../../CHANGELOG.md). This page covers upgrad
 
 ## From `0.11`
 
+### Effect is a peer dependency
+
 `effect` is now a required peer dependency (`^4.1`) instead of a regular one, so fasti uses your app's version and shares its types. No code changes. What to do depends on your app:
 
 - **It doesn't declare `effect`:** nothing, if your package manager installs peers, as npm, Bun, pnpm and nub do by default. If that is turned off (npm's `legacy-peer-deps`, pnpm's `autoInstallPeers: false`), run `npm install effect@^4.1`. Without it, importing `@fastijs/scheduler` or its Effect form fails with `Cannot find package 'effect'`.
 - **It uses `@fastijs/scheduler/effect`:** declare `effect@^4.1` in the package that imports it. See [Install](./effect.md#install).
 - **It declares an incompatible Effect, such as 3.x:** **this breaks, even if you use only the plain API or the Core**, because peers apply to the whole package. npm stops with `ERESOLVE`. pnpm only warns, and Bun and nub can install without a word; the plain API then fails when it is imported. Upgrade the app to Effect 4, move the code that uses fasti to a workspace package without Effect 3, or stay on fasti `0.11`. Don't bypass the check with `--force` or `--legacy-peer-deps`: fasti doesn't run on Effect 3.
+
+### Adapters refuse an open transaction
+
+`drizzleAdapter(tx)`, inside a `db.transaction` of yours, used to compile. It is now a type error, and `drizzleAdapter` and `prismaAdapter` throw a `TypeError` if they get a transaction anyway. It was never safe: an Action could return `ok` and run its after-commit Hooks before your transaction committed, or even if it rolled back, and on Postgres an outer `REPEATABLE READ` could let two Bookings overlap. See [Pass the root client](./databases.md#pass-the-root-client).
+
+Create the Adapter once, from the root client, and move the writes that must be saved with the Action into its [`also`](./also.md):
+
+```typescript
+// 0.11
+await db.transaction(async (tx) => {
+  const scheduler = createScheduler({ schema, adapter: drizzleAdapter(tx) });
+  await scheduler.book(slot);
+  await tx.insert(invoice).values(row);
+});
+
+// now
+const scheduler = createScheduler({ schema, adapter: drizzleAdapter(db) });
+
+await scheduler.book({
+  ...slot,
+  also: async ({ tx }) => {
+    await tx.insert(invoice).values(row);
+
+    return { ok: true, value: null };
+  },
+});
+```
+
+Don't just swap `tx` for `db` inside your transaction: the Action would then commit on its own, whatever your transaction does. Several Actions in one transaction aren't supported.
 
 ## From `0.9`
 

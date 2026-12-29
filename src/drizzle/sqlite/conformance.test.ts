@@ -8,7 +8,11 @@ import { count } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { drizzle as nodeSqlite } from "drizzle-orm/node-sqlite";
-import type { AnySQLiteTable } from "drizzle-orm/sqlite-core";
+import { withReplicas } from "drizzle-orm/sqlite-core";
+import type {
+  AnySQLiteTable,
+  SQLiteAsyncDatabase,
+} from "drizzle-orm/sqlite-core";
 import {
   afterAll,
   assert,
@@ -16,9 +20,11 @@ import {
   beforeEach,
   describe,
   expect,
+  expectTypeOf,
   it,
 } from "vitest";
 
+import type { Adapter } from "../../adapter/contract.js";
 import { createScheduler } from "../../framework/create-scheduler.js";
 import type { AnySchema } from "../../schema/define-schema.js";
 import {
@@ -32,6 +38,7 @@ import {
   uuidIdResources,
   uuidIdSchema,
 } from "../../test-utils/conformance-schemas.js";
+import { openTransactionSuite } from "../../test-utils/open-transaction-suite.js";
 import { unwrap } from "../../test-utils/results.js";
 import * as tables from "../../test-utils/sqlite-tables.js";
 import { sqliteTestDatabase } from "../../test-utils/sqlite.js";
@@ -360,6 +367,40 @@ describe("drizzleAdapter on SQLite (libsql)", () => {
       .from(tables.textBooking);
 
     expect(row?.n).toBe(units);
+  });
+
+  openTransactionSuite<Tx>({
+    adapterIn: (tx) =>
+      // @ts-expect-error an open transaction isn't a root client
+      drizzleAdapter(tx),
+    bookings: async () => await database.db.$count(tables.uuidBooking),
+    makeAdapter: () => drizzleAdapter(database.db),
+    name: "drizzleAdapter",
+    nested: async (tx, work) => {
+      await tx.transaction(work);
+    },
+    probe,
+    reset: async () => {
+      await database.db.delete(tables.uuidBooking);
+      await database.db.delete(tables.testProbe);
+    },
+    transaction: async (work) => {
+      await database.db.transaction(work);
+    },
+  });
+
+  it("takes root clients of a wider type, and with replicas, with their `tx`", () => {
+    // oxlint-disable-next-line typescript/no-explicit-any -- any run result and relations, as an app's own helper may declare.
+    const wide: SQLiteAsyncDatabase<"async", any, any> = database.db;
+    const replicated = withReplicas(database.db, [database.db]);
+
+    expectTypeOf(drizzleAdapter(wide)).not.toBeAny();
+    expectTypeOf(drizzleAdapter(replicated)).toEqualTypeOf(
+      drizzleAdapter(database.db)
+    );
+    expectTypeOf(drizzleAdapter(database.db)).toEqualTypeOf<
+      Adapter<Tx, "records">
+    >();
   });
 
   it("does not type-check with a sync driver (type test: the @ts-expect-error line is the assertion)", () => {
