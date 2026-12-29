@@ -91,6 +91,7 @@ function deadlineAdapter({
 } = {}) {
   const database = memoryAdapter();
   const deadline = Promise.withResolvers<never>();
+  const writes: string[] = [];
   let invalid = false;
   let units = 0;
 
@@ -114,6 +115,11 @@ function deadlineAdapter({
 
             const value = await work({
               ...locked,
+              insertBooking: async (booking) => {
+                writes.push("insertBooking");
+
+                return await locked.insertBooking(booking);
+              },
               ...(reports && {
                 expired: () => {
                   onCheck?.();
@@ -156,6 +162,7 @@ function deadlineAdapter({
     },
     invalidate,
     reject,
+    writes,
   };
 }
 
@@ -217,10 +224,11 @@ async function host(
         })
       );
 
-      return () =>
-        Effect.sync(() => {
-          events.push("second Hook");
-        });
+      return () => {
+        events.push("second Hook");
+
+        return Effect.void;
+      };
     })
   );
 
@@ -454,6 +462,35 @@ describe("a transaction that ends while its callback still runs", () => {
     expect(events).toStrictEqual(["callback exited", "released", "closed"]);
   });
 
+  it("cannot yield between checking the transaction and invoking a native Hook", async () => {
+    const pause = yieldAfterCheck(
+      () => events.includes("first Hook ended"),
+      () => {
+        queueMicrotask(() => {
+          events.push("expired");
+          database.expire();
+        });
+      }
+    );
+
+    const database = deadlineAdapter({ onCheck: pause.onCheck });
+    const { close, events, scheduler } = await host(database.adapter, "native");
+
+    await Effect.runPromise(
+      Effect.flip(scheduler.book(slot)).pipe(
+        Effect.provideService(RuntimeScheduler.Scheduler, pause.scheduler)
+      )
+    );
+    await close();
+
+    expect(events).toContain("expired");
+    expect(events.slice(events.indexOf("expired"))).toStrictEqual([
+      "expired",
+      "released",
+      "closed",
+    ]);
+  });
+
   it("starts no Hook once the transaction has ended, though the ORM has yet to reject", async () => {
     const database = deadlineAdapter();
     const { close, events, scheduler } = await host(database.adapter, "native");
@@ -683,6 +720,119 @@ describe("a transaction that ends while its callback still runs", () => {
       await turn();
 
       expect(listed).toStrictEqual(["slow"]);
+    });
+
+    it("starts neither checks nor the write after the last Policy loader times out", async () => {
+      const database = deadlineAdapter();
+      const load = gate();
+      const checked: string[] = [];
+
+      const scheduler = createScheduler({
+        adapter: database.adapter,
+        policies: [
+          definePolicy(
+            schema,
+            { appliesTo: ["book"], name: "slow" },
+            load.hold,
+            () => {
+              checked.push("slow");
+
+              return null;
+            }
+          ),
+          definePolicy(schema, { appliesTo: ["book"], name: "next" }, () => {
+            checked.push("next");
+
+            return null;
+          }),
+        ],
+        schema,
+      });
+
+      const booking = scheduler.book(slot);
+      await load.reached;
+      database.expire();
+
+      await expect(booking).resolves.toMatchObject({
+        error: { cause: timeout },
+      });
+
+      load.release();
+      await turn();
+
+      expect({ checked, writes: database.writes }).toStrictEqual({
+        checked: [],
+        writes: [],
+      });
+    });
+
+    it("refuses a late read from an already running Policy", async () => {
+      const database = deadlineAdapter();
+      const load = gate();
+      const read = Promise.withResolvers<undefined>();
+
+      const scheduler = createScheduler({
+        adapter: database.adapter,
+        policies: [
+          definePolicy(
+            schema,
+            { appliesTo: ["book"], name: "slow" },
+            async ({ reads, resourceId, from, to }) => {
+              await load.hold();
+
+              try {
+                await reads.listBookings({
+                  resourceId,
+                  overlapping: { from, to },
+                });
+                read.resolve(undefined);
+              } catch (error) {
+                read.reject(error);
+              }
+            },
+            () => null
+          ),
+        ],
+        schema,
+      });
+
+      const booking = scheduler.book(slot);
+      await load.reached;
+      database.expire();
+
+      await expect(booking).resolves.toMatchObject({
+        error: { cause: timeout },
+      });
+
+      load.release();
+
+      await expect(read.promise).rejects.toMatchObject({
+        _tag: "AdapterError",
+      });
+    });
+
+    it("does not call a write verb once the transaction has ended", async () => {
+      const database = deadlineAdapter();
+
+      const scheduler = createScheduler({
+        adapter: database.adapter,
+        policies: [
+          definePolicy(schema, { appliesTo: ["book"], name: "last" }, () => {
+            database.expire();
+
+            return null;
+          }),
+        ],
+        schema,
+      });
+
+      await expect(scheduler.book(slot)).resolves.toMatchObject({
+        error: { cause: timeout },
+      });
+
+      await turn();
+
+      expect(database.writes).toStrictEqual([]);
     });
 
     it("loads no further Policy", async () => {

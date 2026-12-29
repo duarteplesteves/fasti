@@ -11,6 +11,7 @@ import type { EffectReads } from "./effect-adapter.js";
 import { AdapterError } from "./errors.js";
 import type { Conflict, ConflictingBooking, SlotConflict } from "./errors.js";
 import type { ActionContext } from "./scheduler-service.js";
+import { transactionStage } from "./transaction-stage.js";
 
 /** Something a requested slot overlaps on schema `S`: a Booking, or an installed Plugin's busy time, by its `kind`. */
 export type ConflictOf<S extends AnySchema> =
@@ -72,7 +73,7 @@ export function occupants<S extends AnySchema, Tx>(
         Effect.forEach(
           sources,
           (source) =>
-            Effect.flatMap(reads.ensureOpen, () =>
+            transactionStage(() =>
               Effect.map(source.list(reads, query), (ranges) =>
                 ranges.map((range) => ({ kind: source.kind, range }))
               )

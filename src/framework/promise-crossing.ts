@@ -4,6 +4,7 @@ import type { Context } from "effect";
 
 import type { Result } from "../core/result.js";
 import { AdapterError } from "./errors.js";
+import { transactionPromise } from "./transaction-stage.js";
 
 /**
  * A typed failure becomes `error`; a defect or interruption is thrown, so the promise rejects.
@@ -67,7 +68,7 @@ export function attempt<A>(
   run: (signal: AbortSignal) => Promise<A>
 ): Effect.Effect<A, AdapterError> {
   // A rejection is a defect first, so the error channel never holds `unknown`.
-  return Effect.promise(run).pipe(Effect.catchDefect(adapterErrorOrDie));
+  return transactionPromise(run).pipe(Effect.catchDefect(adapterErrorOrDie));
 }
 
 /**

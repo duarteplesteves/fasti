@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, Result as EffectResult } from "effect";
+import { Cause, Context, Effect, Exit, Result as EffectResult } from "effect";
 
 import type {
   AdapterReads,
@@ -24,12 +24,11 @@ import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { AdapterError, isAdapterError } from "./errors.js";
 import type { AdapterErrorReason } from "./errors.js";
+import { TransactionFailure, transactionStage } from "./transaction-stage.js";
 import type { CallbackOptions } from "./write-lifecycle.js";
 
 /** The Adapter's reads, as Effects that fail with {@link AdapterError}. */
 export interface EffectReads<S extends AnySchema> {
-  /** Run before each stage of a unit of work (a Plugin's busy time, a Policy's `load`, `also`, a Hook): fails once its transaction has ended without it. Always succeeds outside a unit. */
-  readonly ensureOpen: Effect.Effect<void, AdapterError>;
   readonly getBooking: (
     id: BookingId
   ) => Effect.Effect<BookingRecord<S> | null, AdapterError>;
@@ -115,43 +114,53 @@ function lockReason(cause: unknown): AdapterErrorReason {
 }
 
 function liftReads<S extends AnySchema>(
-  raw: AdapterReads<S> & RecordReads<S>
+  raw: AdapterReads<S> & RecordReads<S>,
+  verb: <A>(run: () => Promise<A>) => Effect.Effect<A, AdapterError> = attempt
 ): EffectReads<S> {
   return {
-    ensureOpen: Effect.void,
-    getRecord: (table, id) =>
-      attempt(async () => await raw.getRecord(table, id)),
+    getRecord: (table, id) => verb(async () => await raw.getRecord(table, id)),
     listRecords: (table, query) =>
-      attempt(async () => await raw.listRecords(table, query)),
-    getBooking: (id) => attempt(async () => await raw.getBooking(id)),
-    listBookings: (query) => attempt(async () => await raw.listBookings(query)),
+      verb(async () => await raw.listRecords(table, query)),
+    getBooking: (id) => verb(async () => await raw.getBooking(id)),
+    listBookings: (query) => verb(async () => await raw.listBookings(query)),
   };
 }
 
 function liftLocked<S extends AnySchema, Tx>(
   raw: LockedAdapter<S, Tx, VerbGroup>,
-  ensureOpen: EffectReads<S>["ensureOpen"]
+  check: () => Error | null
 ): EffectLocked<S, Tx> {
+  function verb<A>(run: () => Promise<A>) {
+    return attempt(async () => {
+      const failure = check();
+
+      if (failure !== null) {
+        throw failure;
+      }
+
+      return await run();
+    });
+  }
+
   return {
-    ...liftReads(raw),
-    ensureOpen,
+    ...liftReads(raw, verb),
     tx: raw.tx,
     insertBooking: (booking) =>
-      attempt(async () => await raw.insertBooking(booking)),
+      verb(async () => await raw.insertBooking(booking)),
     insertRecord: (table, record) =>
-      attempt(async () => {
+      verb(async () => {
         await raw.insertRecord(table, record);
       }),
     updateRecord: (table, params) =>
-      attempt(async () => await raw.updateRecord(table, params)),
+      verb(async () => await raw.updateRecord(table, params)),
     deleteRecord: (table, id) =>
-      attempt(async () => await raw.deleteRecord(table, id)),
+      verb(async () => await raw.deleteRecord(table, id)),
     replaceRecords: (table, params) =>
-      attempt(async () => {
+      verb(async () => {
         await raw.replaceRecords(table, params);
       }),
     updateBooking: (params) =>
-      attempt(async () => await raw.updateBooking(params)),
+      verb(async () => await raw.updateBooking(params)),
   };
 }
 
@@ -201,23 +210,18 @@ export function liftAdapter<S extends AnySchema, Tx>(
 
             try {
               return await raw.withResourceLock(resourceId, async (locked) => {
-                const ensureOpen: EffectReads<S>["ensureOpen"] = Effect.suspend(
-                  () =>
-                    ended || locked.expired?.() === true
-                      ? Effect.fail(
-                          new AdapterError(
-                            new Error(
-                              "fasti: the transaction ended before its work finished"
-                            )
-                          )
-                        )
-                      : Effect.void
-                );
+                function check(): Error | null {
+                  return ended || locked.expired?.() === true
+                    ? new Error(
+                        "fasti: the transaction ended before its work finished"
+                      )
+                    : null;
+                }
 
-                const exit = await Effect.runPromiseExitWith(services)(
-                  Effect.flatMap(ensureOpen, () =>
-                    work(liftLocked(locked, ensureOpen))
-                  ),
+                const exit = await Effect.runPromiseExitWith(
+                  Context.add(services, TransactionFailure, check)
+                )(
+                  transactionStage(() => work(liftLocked(locked, check))),
                   callbacks
                 );
 

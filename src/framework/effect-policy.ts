@@ -249,9 +249,7 @@ export function buildPolicy<S extends AnySchema, LE, BE, R>(
     appliesTo,
     check,
     load: ({ getBooking, listBookings }, ctx) =>
-      Effect.suspend(() =>
-        load({ ...ctx, reads: { getBooking, listBookings } })
-      ).pipe(
+      load({ ...ctx, reads: { getBooking, listBookings } }).pipe(
         Effect.mapError((failure) =>
           isAdapterError(failure)
             ? toAdapterError(failure)
