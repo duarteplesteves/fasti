@@ -103,7 +103,7 @@ fasti needs a runtime with native `Temporal`: **Node.js 26+ or Bun 1.4+**.
 
 fasti is built on [Effect](https://effect.website), a required peer dependency (`effect@^4.1`). npm, Bun, pnpm and nub install it for you by default, and you don't need to know it to use the plain API. Add it yourself, with `npm install effect@^4.1`, if your package manager doesn't install peers (the error is `Cannot find package 'effect'`), or if your code [imports Effect](./docs/guides/effect.md#install).
 
-An app that itself depends on another major, such as Effect 3, can't install fasti beside it, even if it uses only the plain API or the Core: see [Migrating](./docs/guides/migrating.md#from-011).
+An app that itself depends on another major, such as Effect 3, conflicts with it, even if it uses only the plain API or the Core: see [Migrating](./docs/guides/migrating.md#from-011).
 
 **Using a coding agent?** The package ships a `fasti` skill that points the agent to these docs and the mistakes to avoid. Link it from `node_modules` with `npx skills experimental_sync`, so it updates with the package, or install it from GitHub with `npx skills add duarteplesteves/fasti --skill fasti`.
 
