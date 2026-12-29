@@ -24,6 +24,7 @@ import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { AdapterError, isAdapterError } from "./errors.js";
 import type { AdapterErrorReason } from "./errors.js";
+import type { CallbackOptions } from "./write-lifecycle.js";
 
 /** The Adapter's reads, as Effects that fail with {@link AdapterError}. */
 export interface EffectReads<S extends AnySchema> {
@@ -84,6 +85,7 @@ export interface EffectAdapter<S extends AnySchema, Tx> extends EffectReads<S> {
   /** Run `work` under the Resource Lock, with the caller's services (so its `Clock` too); the unit commits iff `work` succeeds (Invariant 3). */
   readonly withResourceLock: <A, E, R>(
     resourceId: ResourceIdOf<S>,
+    callbacks: CallbackOptions,
     work: (locked: EffectLocked<S, Tx>) => Effect.Effect<A, E, R>
   ) => Effect.Effect<A, E | AdapterError, R>;
 }
@@ -185,6 +187,7 @@ export function liftAdapter<S extends AnySchema, Tx>(
     ...liftReads(raw),
     withResourceLock: <A, E, R>(
       resourceId: ResourceIdOf<S>,
+      callbacks: CallbackOptions,
       work: (locked: EffectLocked<S, Tx>) => Effect.Effect<A, E, R>
     ) =>
       Effect.flatMap(Effect.context<R>(), (services) =>
@@ -214,7 +217,8 @@ export function liftAdapter<S extends AnySchema, Tx>(
                 const exit = await Effect.runPromiseExitWith(services)(
                   Effect.flatMap(ensureOpen, () =>
                     work(liftLocked(locked, ensureOpen))
-                  )
+                  ),
+                  callbacks
                 );
 
                 if (Exit.isFailure(exit)) {

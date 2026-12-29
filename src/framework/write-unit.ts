@@ -1,7 +1,6 @@
 import {
   Cause,
   Clock,
-  Deferred,
   Effect,
   Exit,
   Fiber,
@@ -190,11 +189,9 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
   ) => Effect.Effect<Outcome<V, C>, E>,
   also: EffectAlso<C, Tx, R> | undefined
 ): WriteEffect<V, E, R> {
-  // `callbacks` collects the fibers that run the Adapter's callback, one per attempt.
-  const observed = Effect.fnUntraced(function* writeUnitObserved(
-    callbacks: Set<Fiber.Fiber<unknown, unknown>>
-  ) {
-    yield* ctx.admitWrite;
+  const detached = Effect.gen(function* writeUnitObserved() {
+    const { resourceId } = site;
+    const options = yield* ctx.admitWrite;
 
     const rowAttempt = yield* RowAttempt;
 
@@ -207,10 +204,8 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
     let callbackCount = 0;
     let firstEntryMs: number | undefined;
 
-    const unit = ctx.adapter.withResourceLock(site.resourceId, (locked) =>
+    const unit = ctx.adapter.withResourceLock(resourceId, options, (locked) =>
       Effect.gen(function* writeUnitRun() {
-        callbacks.add(yield* Effect.fiber);
-
         // Read once, first: the work, `also` and the Hooks see the same `now`.
         const now = Temporal.Instant.fromEpochMilliseconds(
           yield* Clock.currentTimeMillis
@@ -325,23 +320,10 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
     return value;
   });
 
-  return Effect.gen(function* writeUnitDetached() {
-    const callbacks = new Set<Fiber.Fiber<unknown, unknown>>();
-
-    const result = yield* Deferred.make<
-      V | { readonly also: unknown },
-      E | Vetoed<unknown> | AdapterError
-    >();
-
-    // Detached: interrupting the caller stops the wait, not the unit or its after-commit Hooks (ADR 017). Admitted on this fiber, so only its exit ends the admission.
-    yield* observed(callbacks).pipe(
-      Effect.annotateLogs({ action: site.action }),
-      Deferred.into(result),
-      // The caller has its answer. A callback the transaction ended without still uses the Hooks' services, so the admission lasts until it stops.
-      Effect.flatMap(() => Fiber.awaitAll(callbacks)),
-      Effect.forkDetach
-    );
-
-    return yield* Deferred.await(result);
-  });
+  // Interrupting the caller stops the wait only. The Layer tracks the unit and its callback independently (ADR 017).
+  return detached.pipe(
+    Effect.annotateLogs({ action: site.action }),
+    Effect.forkDetach,
+    Effect.flatMap(Fiber.join)
+  );
 }

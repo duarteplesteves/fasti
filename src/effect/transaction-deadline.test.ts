@@ -1,6 +1,14 @@
 import { setImmediate as turn } from "node:timers/promises";
 
-import { Context, Effect, Exit, Fiber, Layer, Scope } from "effect";
+import {
+  Context,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Scheduler as RuntimeScheduler,
+  Scope,
+} from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { defineAdapter } from "../adapter/contract.js";
@@ -75,7 +83,12 @@ async function pass(): Promise<void> {
 function deadlineAdapter({
   entry = pass,
   reports = true,
-}: { readonly entry?: () => Promise<void>; readonly reports?: boolean } = {}) {
+  onCheck,
+}: {
+  readonly entry?: () => Promise<void>;
+  readonly reports?: boolean;
+  readonly onCheck?: () => void;
+} = {}) {
   const database = memoryAdapter();
   const deadline = Promise.withResolvers<never>();
   let invalid = false;
@@ -101,7 +114,13 @@ function deadlineAdapter({
 
             const value = await work({
               ...locked,
-              ...(reports && { expired: () => invalid }),
+              ...(reports && {
+                expired: () => {
+                  onCheck?.();
+
+                  return invalid;
+                },
+              }),
             });
 
             if (invalid) {
@@ -137,6 +156,34 @@ function deadlineAdapter({
     },
     invalidate,
     reject,
+  };
+}
+
+/** Force one scheduler yield after the chosen expiry check, without depending on Effect's operation budget. */
+function yieldAfterCheck(
+  when: () => boolean,
+  onYield: (fiber: Fiber.Fiber<unknown, unknown>) => void
+) {
+  let armed = false;
+  let yielded = false;
+
+  const scheduler = new RuntimeScheduler.MixedScheduler();
+  scheduler.shouldYield = (fiber) => {
+    if (!armed || yielded) {
+      return false;
+    }
+
+    yielded = true;
+    onYield(fiber);
+
+    return true;
+  };
+
+  return {
+    scheduler,
+    onCheck: () => {
+      armed = when();
+    },
   };
 }
 
@@ -343,6 +390,69 @@ describe("a transaction that ends while its callback still runs", () => {
       expect(events).toStrictEqual(["released", "closed"]);
     }
   );
+
+  it("drains a callback started by an admitted write while the Layer is closing", async () => {
+    const entry = gate();
+    const hook = gate();
+    const database = deadlineAdapter({ entry: entry.hold });
+
+    const { close, events, scheduler } = await host(
+      database.adapter,
+      "native",
+      hook.hold
+    );
+
+    const failure = Effect.runPromise(Effect.flip(scheduler.book(slot)));
+
+    await entry.reached;
+    const closed = close();
+    entry.release();
+    await hook.reached;
+    database.expire();
+
+    await expect(failure).resolves.toMatchObject({ cause: timeout });
+
+    await turn();
+
+    expect(events).toStrictEqual(["first Hook started"]);
+
+    hook.release();
+    await closed;
+
+    expect(events).toStrictEqual([
+      "first Hook started",
+      "first Hook ended",
+      "released",
+      "closed",
+    ]);
+  });
+
+  it("tracks a callback that yields immediately on transaction entry", async () => {
+    const pause = yieldAfterCheck(
+      () => true,
+      (fiber) => {
+        fiber.addObserver(() => {
+          events.push("callback exited");
+        });
+        queueMicrotask(database.expire);
+      }
+    );
+
+    const database = deadlineAdapter({ onCheck: pause.onCheck });
+    const { close, events, scheduler } = await host(database.adapter, "native");
+
+    const failure = await Effect.runPromise(
+      Effect.flip(scheduler.book(slot)).pipe(
+        Effect.provideService(RuntimeScheduler.Scheduler, pause.scheduler)
+      )
+    );
+
+    expect(failure).toMatchObject({ cause: timeout });
+
+    await close();
+
+    expect(events).toStrictEqual(["callback exited", "released", "closed"]);
+  });
 
   it("starts no Hook once the transaction has ended, though the ORM has yet to reject", async () => {
     const database = deadlineAdapter();

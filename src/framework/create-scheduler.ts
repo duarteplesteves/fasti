@@ -127,7 +127,11 @@ export function createScheduler<
   const context = prepareScheduler(params.schema, params.adapter, policies);
 
   const { base, plugins } = bindActions(
-    context(hooks.map(appHook<S, Tx>), policies.map(appPolicy<S>), Effect.void)
+    context(
+      hooks.map(appHook<S, Tx>),
+      policies.map(appPolicy<S>),
+      Effect.succeed({})
+    )
   );
 
   const actions = {
