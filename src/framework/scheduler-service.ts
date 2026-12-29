@@ -25,6 +25,7 @@ import {
 } from "./plugin.js";
 import type { PluginActionsOf } from "./plugin.js";
 import type { RunnablePolicy } from "./policy-pass.js";
+import { PolicyDeclaration } from "./policy.js";
 import type { AnyPolicyOf, LoadErrorFor, ViolationFor } from "./policy.js";
 import { reschedule } from "./reschedule.js";
 import type { RescheduleError, RescheduleParams } from "./reschedule.js";
@@ -120,6 +121,10 @@ export function prepareScheduler<S extends AnySchema, Tx>(
   adapter: Adapter<Tx, GroupsOf<S>>,
   policies: readonly { readonly name: string }[]
 ) {
+  for (const policy of policies) {
+    PolicyDeclaration.check(policy);
+  }
+
   const first = pluginPolicies<S>(schema.plugins);
   const names = [...first, ...policies].map((p) => p.name);
   const duplicate = names.find((n, i) => names.indexOf(n) !== i);

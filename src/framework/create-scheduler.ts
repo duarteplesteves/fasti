@@ -110,7 +110,8 @@ export function createScheduler<
   Tx,
   const P extends readonly AnyPlainPolicyOf<S>[] = readonly [],
 >(params: CreateSchedulerParams<S, Tx, P>): Scheduler<S, Tx, P> {
-  const { policies = [], hooks = [], onDiagnostic = null } = params;
+  const { hooks = [], onDiagnostic = null } = params;
+  const policies = [...(params.policies ?? [])];
 
   const native = [...policies, ...hooks].some(
     // Plain-JS callers can get past the types.

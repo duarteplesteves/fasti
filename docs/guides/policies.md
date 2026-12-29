@@ -232,7 +232,9 @@ maxTwoHours.check({ action: "book", resourceId: "room-1", start: at("09:00"), en
 
 ## `relax` and `waived`
 
-Register the Policies, and a call that breaks one is refused. `relax` skips it by name, and `waived` reports what that call broke:
+Register the values returned by `definePolicy`, `notice` or `buffer` directly. Both `createScheduler` and `Scheduler.layer` reject object copies: changing `requiresFields` on a copy would leave the original callbacks expecting fields they no longer receive. To vary a Policy, vary the inputs to its constructor instead.
+
+A call that breaks a Policy is refused. `relax` skips it by name, and `waived` reports what that call broke:
 
 ```typescript
 const scheduler = createScheduler({ adapter, policies: [maxFourPerDay], schema });

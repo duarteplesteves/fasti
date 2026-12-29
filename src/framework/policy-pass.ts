@@ -15,6 +15,7 @@ import type { ResolveFields, Values } from "./policy-fields.js";
 import type {
   AnyPlainPolicyOf,
   Candidate,
+  ErasedFields,
   LoadContext,
   PolicyReads,
   Violation,
@@ -45,7 +46,7 @@ export interface RunnablePolicy<S extends AnySchema> {
   readonly load:
     | ((
         reads: EffectReads<S>,
-        ctx: LoadArgs<S>
+        ctx: LoadArgs<S> & ErasedFields
       ) => Effect.Effect<unknown, LoadError>)
     | null;
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `D`, opaque to the registry.
@@ -110,14 +111,10 @@ export function appPolicy<S extends AnySchema>(
         Effect.flatMap(Effect.context(), (services) =>
           attempt(
             async (signal) =>
-              await load(
-                // SAFETY: the pass adds `fields` to `ctx` exactly when the Policy requires some.
-                // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases which ones.
-                {
-                  ...ctx,
-                  reads: promiseReads(reads, services, signal),
-                } as never
-              )
+              await load({
+                ...ctx,
+                reads: promiseReads(reads, services, signal),
+              })
           )
         )),
     name,
@@ -164,13 +161,19 @@ export function loadPolicies<S extends AnySchema>(
   return Effect.forEach(policies, (policy) => {
     const fields = projectFields(policy.requiresFields, resolved.value);
 
-    return policy.load === null
-      ? Effect.succeed({ data: undefined, fields, policy })
-      : Effect.map(policy.load(reads, withFields(ctx, fields)), (data) => ({
-          data,
-          fields,
-          policy,
-        }));
+    if (policy.load === null) {
+      return Effect.succeed({ data: undefined, fields, policy });
+    }
+
+    // SAFETY: resolveFields validated these values and projectFields selected this registered Policy's exact keys.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases only which fields this loader takes.
+    const args = withFields(ctx, fields) as LoadArgs<S> & ErasedFields;
+
+    return Effect.map(policy.load(reads, args), (data) => ({
+      data,
+      fields,
+      policy,
+    }));
   });
 }
 

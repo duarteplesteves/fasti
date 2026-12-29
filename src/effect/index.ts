@@ -193,7 +193,7 @@ export function Scheduler<
 
         // SAFETY: every setup contributes its own error and services to these unions; plain definitions contribute neither.
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry forgets individual tuple members.
-        const { hooks = [], policies = [] } = params as {
+        const { hooks = [], policies: declared = [] } = params as {
           readonly hooks?: readonly (
             | AnyHookOf<S, Tx>
             | AnyEffectHookOf<S, Tx, E, R>
@@ -204,6 +204,8 @@ export function Scheduler<
           )[];
         };
 
+        // Layer setup may run later; build exactly the definitions checked at registration.
+        const policies = [...declared];
         const context = prepareScheduler(schema, adapter, policies);
 
         return Layer.effect(

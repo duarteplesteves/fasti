@@ -8,7 +8,7 @@ import { isAdapterError } from "./errors.js";
 import type { AdapterError, PolicyLoadError } from "./errors.js";
 import { appPolicy } from "./policy-pass.js";
 import type { RunnablePolicy } from "./policy-pass.js";
-import { checkPolicyTargets, parseRequiresFields } from "./policy.js";
+import { declarePolicy } from "./policy.js";
 import type {
   AnyPlainPolicyOf,
   BookingFieldName,
@@ -18,6 +18,7 @@ import type {
   ErasedPolicyParams,
   LoadContext,
   Policy,
+  PolicyDeclaration,
   RequiredFields,
 } from "./policy.js";
 import type { SyncResult } from "./result-guards.js";
@@ -62,12 +63,10 @@ export interface EffectPolicy<
   BE,
   R,
   K extends BookingFieldName<S> = never,
-> {
+> extends PolicyDeclaration<K> {
   readonly form: "effect";
   readonly name: N;
   readonly appliesTo: readonly [T, ...T[]];
-  /** The Developer Fields it requires; absent when it requires none. */
-  readonly requiresFields?: readonly K[];
   readonly make: Effect.Effect<EffectLoad<S, Data, LE, K>, BE, R>;
   readonly check: (
     candidate: CandidateFor<S, T> & RequiredFields<S, K>,
@@ -86,11 +85,10 @@ export interface AnyEffectPolicyOf<
   LE = unknown,
   BE = unknown,
   R = unknown,
-> {
+> extends PolicyDeclaration<string> {
   readonly form: "effect";
   readonly name: string;
   readonly appliesTo: readonly PolicyTarget<S>[];
-  readonly requiresFields?: readonly string[];
   readonly make: Effect.Effect<AnyEffectLoad<S, LE>, BE, R>;
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `D`, opaque to the registry.
   readonly check: (candidate: never, data: never) => unknown;
@@ -215,26 +213,18 @@ export function definePolicy(
         check: ErasedCheck,
       ]
 ): AnyPlainPolicyOf<AnySchema> | AnyEffectPolicyOf<AnySchema> {
-  const { appliesTo, name } = params;
-
-  checkPolicyTargets(schema, name, appliesTo);
-  const required = parseRequiresFields(schema, params);
-
   if (fns.length === 1) {
-    return { appliesTo, check: fns[0], load: null, name, ...required };
+    return declarePolicy(schema, params, { check: fns[0], load: null });
   }
 
   const [load, check] = fns;
 
-  return {
-    appliesTo,
+  return declarePolicy(schema, params, {
     check,
-    form: "effect",
+    form: "effect" as const,
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the registry holds each definition's setup error and services as `unknown`; `layer`'s type restores them.
     make: Effect.isEffect(load) ? load : Effect.succeed(load),
-    name,
-    ...required,
-  };
+  });
 }
 
 /**
@@ -256,9 +246,7 @@ export function buildPolicy<S extends AnySchema, LE, BE, R>(
     check,
     load: ({ getBooking, listBookings }, ctx) =>
       Effect.suspend(() =>
-        // SAFETY: the pass adds `fields` to `ctx` exactly when the Policy requires some.
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases which ones.
-        load({ ...ctx, reads: { getBooking, listBookings } } as never)
+        load({ ...ctx, reads: { getBooking, listBookings } })
       ).pipe(
         Effect.mapError((failure) =>
           isAdapterError(failure)

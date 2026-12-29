@@ -143,6 +143,30 @@ export interface LoadContext<S extends AnySchema> {
   readonly reads: PolicyReads<S>;
 }
 
+/** A copy must not be able to change the fields expected by the original callbacks. */
+export class PolicyDeclaration<K extends string> {
+  readonly #fields: readonly K[] | undefined;
+
+  /** Keep the validated names immutable through registration and Layer setup. */
+  constructor(fields: readonly K[] | undefined) {
+    this.#fields = fields && Object.freeze(fields);
+  }
+
+  /** A spread, even one that drops requiresFields altogether, must not inherit the original callbacks' contract. */
+  static check(policy: { readonly name: string }): void {
+    if (!(#fields in policy)) {
+      throw new TypeError(
+        `fasti: pass Policy ${policy.name} directly from definePolicy, not a copy`
+      );
+    }
+  }
+
+  /** The Developer Fields the callbacks require; undefined when they require none. */
+  get requiresFields(): readonly K[] | undefined {
+    return this.#fields;
+  }
+}
+
 /** A defined Policy. `load` is `null` when the definition had none, so `Data` is `undefined`. `K` is the Developer Fields it requires. */
 export interface Policy<
   S extends AnySchema,
@@ -151,11 +175,9 @@ export interface Policy<
   D,
   Data,
   K extends BookingFieldName<S> = never,
-> {
+> extends PolicyDeclaration<K> {
   readonly name: N;
   readonly appliesTo: readonly [T, ...T[]];
-  /** The Developer Fields it requires; absent when it requires none. */
-  readonly requiresFields?: readonly K[];
   readonly load:
     | ((ctx: LoadContext<S> & RequiredFields<S, K>) => Data | Promise<Data>)
     | null;
@@ -166,11 +188,12 @@ export interface Policy<
 }
 
 /** Any plain Policy over schema `S`: what `createScheduler`'s `policies` takes. `form` is absent, so an Effect-native Policy doesn't fit. */
-export interface AnyPlainPolicyOf<S extends AnySchema> {
+export interface AnyPlainPolicyOf<
+  S extends AnySchema,
+> extends PolicyDeclaration<string> {
   readonly form?: never;
   readonly name: string;
   readonly appliesTo: readonly PolicyTarget<S>[];
-  readonly requiresFields?: readonly string[];
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `Data`, opaque to the registry.
   readonly load: ((ctx: LoadContext<S> & ErasedFields) => unknown) | null;
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- each Policy's own `D`, opaque to the registry.
@@ -231,13 +254,7 @@ export type ViolationFor<P, A> = ViolationOf<Applies<P, A>>;
 export type LoadErrorFor<P, A> = LoadErrorOf<Applies<P, A>>;
 
 /** The Developer Fields the Policies in union `P` require; `string` for a Policy whose own are no longer known. */
-type RequiredNamesOf<P> = P extends {
-  readonly requiresFields?: readonly (infer K)[];
-}
-  ? unknown extends K
-    ? never
-    : K
-  : never;
+type RequiredNamesOf<P> = P extends PolicyDeclaration<infer K> ? K : never;
 
 /** Every Developer Field `A` (an Action) requires: each applicable Policy's in union `P`, relaxed or not. */
 export type RequiredNamesFor<P, A> = RequiredNamesOf<Applies<P, A>>;
@@ -356,12 +373,14 @@ export interface ErasedPolicyParams {
  *
  * @returns The `requiresFields` to put on the Policy, each name once; nothing when it requires none.
  */
-export function parseRequiresFields(
+function parseRequiresFields(
   schema: AnySchema,
-  { appliesTo, name, requiresFields }: ErasedPolicyParams
-): Pick<ErasedPolicyParams, "requiresFields"> {
+  name: string,
+  appliesTo: ErasedPolicyParams["appliesTo"],
+  requiresFields: readonly string[] | undefined
+): readonly string[] | undefined {
   if (requiresFields === undefined) {
-    return {};
+    return undefined;
   }
 
   if (appliesTo.some((t) => t !== "book" && t !== "reschedule")) {
@@ -395,14 +414,14 @@ export function parseRequiresFields(
     names.add(field);
   }
 
-  return names.size === 0 ? {} : { requiresFields: [...names] };
+  return names.size === 0 ? undefined : [...names];
 }
 
 /**
  * Check a Policy's `appliesTo` against `schema`, for plain-JS callers who get past the types.
  * Throws on an empty `appliesTo`, an Action a Policy can't apply to, an undeclared edge, or `{ to }` with no declared edge into it.
  */
-export function checkPolicyTargets(
+function checkPolicyTargets(
   schema: AnySchema,
   name: string,
   appliesTo: readonly PolicyTarget<AnySchema>[]
@@ -420,6 +439,30 @@ export function checkPolicyTargets(
   }
 
   checkEdgeTargets(schema, `Policy ${name}`, appliesTo);
+}
+
+/** Validate and freeze a Policy before it can enter either registry. */
+export function declarePolicy<Fns extends object>(
+  schema: AnySchema,
+  params: ErasedPolicyParams,
+  callbacks: Fns
+) {
+  const { name, requiresFields } = params;
+  const appliesTo = Object.freeze([...params.appliesTo]);
+
+  checkPolicyTargets(schema, name, appliesTo);
+
+  const policy = Object.assign(
+    new PolicyDeclaration(
+      parseRequiresFields(schema, name, appliesTo, requiresFields)
+    ),
+    { appliesTo, name },
+    callbacks
+  );
+
+  Object.freeze(policy);
+
+  return policy;
 }
 
 // Only the declaration supplies field names, never a callback annotation or the surrounding registry.
@@ -496,12 +539,7 @@ export function definePolicy(
         check: AnyPlainPolicyOf<AnySchema>["check"],
       ]
 ): AnyPlainPolicyOf<AnySchema> {
-  const { appliesTo, name } = params;
-
-  checkPolicyTargets(schema, name, appliesTo);
-  const required = parseRequiresFields(schema, params);
-
   return fns.length === 1
-    ? { appliesTo, check: fns[0], load: null, name, ...required }
-    : { appliesTo, check: fns[1], load: fns[0], name, ...required };
+    ? declarePolicy(schema, params, { check: fns[0], load: null })
+    : declarePolicy(schema, params, { check: fns[1], load: fns[0] });
 }

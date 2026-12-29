@@ -1,6 +1,10 @@
+import { Effect } from "effect";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { definePolicy as defineEffectPolicy } from "../effect/index.js";
+import {
+  Scheduler,
+  definePolicy as defineEffectPolicy,
+} from "../effect/index.js";
 import {
   column,
   createScheduler,
@@ -167,6 +171,68 @@ describe("definePolicy with requiresFields", () => {
     expect(define(["book"], [])).not.toThrow();
   });
 
+  it("rejects a copied Policy whose field list no longer matches its callbacks", () => {
+    const params = {
+      appliesTo: ["book"],
+      name: "customer",
+      requiresFields: ["customerId", "notes"],
+    } as const;
+
+    const policy = definePolicy(schema, params, check);
+    const adapter = memoryAdapter();
+    const copies = [{ ...policy, requiresFields: ["notes"] }] as const;
+
+    expect(() =>
+      // @ts-expect-error -- copying a Policy cannot redeclare its fields.
+      // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment -- exercise the plain-JS registration guard too.
+      createScheduler({ adapter, policies: copies, schema })
+    ).toThrow(/definePolicy/u);
+  });
+
+  it("only builds the original field declarations registered with the Layer", async () => {
+    let builds = 0;
+
+    const native = defineEffectPolicy(
+      schema,
+      {
+        appliesTo: ["book"],
+        name: "customer",
+        requiresFields: ["customerId", "notes"],
+      },
+      Effect.sync(() => {
+        builds += 1;
+
+        return ({ fields }) => Effect.succeed(fields.customerId);
+      }),
+      () => null
+    );
+
+    const policies: [typeof native] = [native];
+
+    class App extends Scheduler<
+      App,
+      typeof schema,
+      undefined,
+      typeof policies
+    >()("test/Registered") {}
+
+    const replacements = [{ ...native, requiresFields: ["notes"] }] as const;
+    const adapter = memoryAdapter();
+
+    expect(() =>
+      // @ts-expect-error -- a layer cannot substitute a copy with fewer fields.
+      // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment -- exercise the plain-JS registration guard too.
+      App.layer({ adapter, policies: replacements, schema })
+    ).toThrow(/definePolicy/u);
+
+    const layer = App.layer({ adapter, policies, schema });
+
+    policies.pop();
+    await Effect.runPromise(Effect.provide(App, layer));
+
+    expect(builds).toBe(1);
+  });
+
   it("checks names, targets and access in the types", () => {
     const policy = definePolicy(
       schema,
@@ -184,5 +250,7 @@ describe("definePolicy with requiresFields", () => {
     >();
 
     expect(policy.requiresFields).toStrictEqual(["customerId", "notes"]);
+    expect(Object.isFrozen(policy.requiresFields)).toBeTruthy();
+    expect(Object.isFrozen(policy)).toBeTruthy();
   });
 });
