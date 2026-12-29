@@ -1,18 +1,9 @@
 import { setImmediate as turn } from "node:timers/promises";
 
-import {
-  Context,
-  Effect,
-  Exit,
-  Fiber,
-  Layer,
-  Scheduler as RuntimeScheduler,
-  Scope,
-} from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { Effect, Fiber, Scheduler as RuntimeScheduler } from "effect";
+import { describe, expect, it } from "vitest";
 
 import { defineAdapter } from "../adapter/contract.js";
-import type { Adapter } from "../adapter/contract.js";
 import {
   column,
   createScheduler,
@@ -23,7 +14,14 @@ import {
 } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import { uuidIdResources } from "../test-utils/conformance-schemas.js";
-import { Scheduler, defineHook } from "./index.js";
+import {
+  at,
+  barrier as gate,
+  bounded,
+  deadlineHost as host,
+  pass,
+  slot,
+} from "../test-utils/write-lifetime.js";
 
 const schema = defineSchema({
   booking: {},
@@ -32,48 +30,7 @@ const schema = defineSchema({
 
 const [room] = uuidIdResources;
 
-type TestAdapter = Adapter<undefined, "records">;
-
-class AppScheduler extends Scheduler<AppScheduler, typeof schema, undefined>()(
-  "test/DeadlineScheduler"
-) {}
-
-/** `hours` from 09:00 Monday 3 June 2030 UTC, as Instants. */
-function at(hours: number): Temporal.Instant {
-  return Temporal.Instant.from("2030-06-03T09:00:00Z").add({ hours });
-}
-
-const slot = { end: at(1), resourceId: room, start: at(0) };
 const timeout = new Error("transaction timed out");
-
-/** Every gate a test made: opened after it, so none keeps a callback alive. */
-let gates: (() => void)[] = [];
-
-/** Holds whoever calls `hold` until `release`; `reached` resolves once someone does. */
-function gate() {
-  const reached = Promise.withResolvers<undefined>();
-  const released = Promise.withResolvers<undefined>();
-
-  function release(): void {
-    released.resolve(undefined);
-  }
-
-  gates.push(release);
-
-  return {
-    hold: async () => {
-      reached.resolve(undefined);
-      await released.promise;
-    },
-    reached: reached.promise,
-    release,
-  };
-}
-
-/** Does nothing: a stage nobody holds. */
-async function pass(): Promise<void> {
-  await Promise.resolve();
-}
 
 /**
  * The memory Adapter as an ORM whose first transaction has a deadline: `withResourceLock` races `work`, which it can't stop.
@@ -194,95 +151,18 @@ function yieldAfterCheck(
   };
 }
 
-/** Build a Scheduler Layer over `adapter` whose Hooks own a scoped resource, recording what happens in order. `inHook` runs in the first in-transaction Hook. */
-async function host(
-  adapter: TestAdapter,
-  form: "native" | "plain",
-  inHook: () => Promise<void> = pass
-) {
-  const events: string[] = [];
-  let released = false;
-
-  const target = { appliesTo: ["book"], when: "inTransaction" } as const;
-
-  async function first(): Promise<void> {
-    events.push("first Hook started");
-    await inHook();
-    events.push(released ? "first Hook lost its resource" : "first Hook ended");
-  }
-
-  // Owns the resource, and runs last.
-  const owner = defineHook(
-    schema,
-    adapter,
-    target,
-    Effect.gen(function* makeOwner() {
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          released = true;
-          events.push("released");
-        })
-      );
-
-      return () => {
-        events.push("second Hook");
-
-        return Effect.void;
-      };
-    })
-  );
-
-  const layer = AppScheduler.layer({
-    adapter,
-    hooks: [
-      form === "native"
-        ? defineHook(schema, adapter, target, () => Effect.promise(first))
-        : definePlainHook(schema, adapter, target, first),
-      owner,
-      definePlainHook(
-        schema,
-        adapter,
-        { appliesTo: ["book"], when: "afterCommit" },
-        () => {
-          events.push("after commit");
-        }
-      ),
-    ],
-    schema,
-  });
-
-  const scope = Scope.makeUnsafe();
-
-  const scheduler = await Effect.runPromise(
-    Effect.map(Layer.buildWithScope(layer, scope), (services) =>
-      Context.get(services, AppScheduler)
-    )
-  );
-
-  return {
-    close: async () => {
-      await Effect.runPromise(Scope.close(scope, Exit.void));
-      events.push("closed");
-    },
-    events,
-    scheduler,
-  };
-}
-
 describe("a transaction that ends while its callback still runs", () => {
-  afterEach(() => {
-    for (const open of gates) {
-      open();
-    }
-
-    gates = [];
-  });
-
   it.each(["native", "plain"] as const)(
     "fails at once, starts no Hook, and holds the Layer open until `also` settles",
     async (form) => {
       const database = deadlineAdapter();
-      const { close, events, scheduler } = await host(database.adapter, form);
+
+      const { close, events, scheduler } = await host(
+        schema,
+        database.adapter,
+        form
+      );
+
       const also = gate();
 
       const failure = Effect.runPromise(
@@ -302,7 +182,7 @@ describe("a transaction that ends while its callback still runs", () => {
       database.expire();
 
       // While `also` is still held.
-      await expect(failure).resolves.toMatchObject({
+      await expect(bounded(failure)).resolves.toMatchObject({
         _tag: "AdapterError",
         cause: timeout,
         reason: "Unknown",
@@ -335,6 +215,7 @@ describe("a transaction that ends while its callback still runs", () => {
       const hook = gate();
 
       const { close, events, scheduler } = await host(
+        schema,
         database.adapter,
         form,
         hook.hold
@@ -345,7 +226,7 @@ describe("a transaction that ends while its callback still runs", () => {
       await hook.reached;
       database.expire();
 
-      await expect(failure).resolves.toMatchObject({ cause: timeout });
+      await expect(bounded(failure)).resolves.toMatchObject({ cause: timeout });
 
       const closed = close();
 
@@ -369,6 +250,7 @@ describe("a transaction that ends while its callback still runs", () => {
       const database = deadlineAdapter({ entry: entry.hold, reports });
 
       const { close, events, scheduler } = await host(
+        schema,
         database.adapter,
         "native"
       );
@@ -388,7 +270,7 @@ describe("a transaction that ends while its callback still runs", () => {
       await entry.reached;
       database.expire();
 
-      await expect(failure).resolves.toMatchObject({ cause: timeout });
+      await expect(bounded(failure)).resolves.toMatchObject({ cause: timeout });
 
       // Nothing of fasti's runs, so nothing holds the Layer open.
       await close();
@@ -405,6 +287,7 @@ describe("a transaction that ends while its callback still runs", () => {
     const database = deadlineAdapter({ entry: entry.hold });
 
     const { close, events, scheduler } = await host(
+      schema,
       database.adapter,
       "native",
       hook.hold
@@ -418,7 +301,7 @@ describe("a transaction that ends while its callback still runs", () => {
     await hook.reached;
     database.expire();
 
-    await expect(failure).resolves.toMatchObject({ cause: timeout });
+    await expect(bounded(failure)).resolves.toMatchObject({ cause: timeout });
 
     await turn();
 
@@ -447,7 +330,12 @@ describe("a transaction that ends while its callback still runs", () => {
     );
 
     const database = deadlineAdapter({ onCheck: pause.onCheck });
-    const { close, events, scheduler } = await host(database.adapter, "native");
+
+    const { close, events, scheduler } = await host(
+      schema,
+      database.adapter,
+      "native"
+    );
 
     const failure = await Effect.runPromise(
       Effect.flip(scheduler.book(slot)).pipe(
@@ -474,7 +362,12 @@ describe("a transaction that ends while its callback still runs", () => {
     );
 
     const database = deadlineAdapter({ onCheck: pause.onCheck });
-    const { close, events, scheduler } = await host(database.adapter, "native");
+
+    const { close, events, scheduler } = await host(
+      schema,
+      database.adapter,
+      "native"
+    );
 
     await Effect.runPromise(
       Effect.flip(scheduler.book(slot)).pipe(
@@ -493,7 +386,13 @@ describe("a transaction that ends while its callback still runs", () => {
 
   it("starts no Hook once the transaction has ended, though the ORM has yet to reject", async () => {
     const database = deadlineAdapter();
-    const { close, events, scheduler } = await host(database.adapter, "native");
+
+    const { close, events, scheduler } = await host(
+      schema,
+      database.adapter,
+      "native"
+    );
+
     const also = gate();
 
     const failure = Effect.runPromise(
@@ -508,7 +407,9 @@ describe("a transaction that ends while its callback still runs", () => {
     await turn();
     database.reject();
 
-    await expect(failure).resolves.toMatchObject({ _tag: "AdapterError" });
+    await expect(bounded(failure)).resolves.toMatchObject({
+      _tag: "AdapterError",
+    });
 
     await close();
 
@@ -517,7 +418,13 @@ describe("a transaction that ends while its callback still runs", () => {
 
   it("still lets an interrupted caller go, and drains the callback", async () => {
     const database = deadlineAdapter();
-    const { close, events, scheduler } = await host(database.adapter, "native");
+
+    const { close, events, scheduler } = await host(
+      schema,
+      database.adapter,
+      "native"
+    );
+
     const also = gate();
 
     const caller = Effect.runFork(
@@ -542,7 +449,12 @@ describe("a transaction that ends while its callback still runs", () => {
 
   it("commits and runs every Hook when it ends in time", async () => {
     const database = deadlineAdapter();
-    const { close, events, scheduler } = await host(database.adapter, "native");
+
+    const { close, events, scheduler } = await host(
+      schema,
+      database.adapter,
+      "native"
+    );
 
     await Effect.runPromise(scheduler.book(slot));
     await close();
@@ -641,7 +553,7 @@ describe("a transaction that ends while its callback still runs", () => {
           await held.reached;
           database.expire();
 
-          await expect(booking).resolves.toMatchObject({
+          await expect(bounded(booking)).resolves.toMatchObject({
             error: { _tag: "AdapterError", cause: timeout },
             ok: false,
           });
@@ -714,7 +626,7 @@ describe("a transaction that ends while its callback still runs", () => {
       await list.reached;
       database.expire();
 
-      await expect(booking).resolves.toMatchObject({ ok: false });
+      await expect(bounded(booking)).resolves.toMatchObject({ ok: false });
 
       list.release();
       await turn();
@@ -753,7 +665,7 @@ describe("a transaction that ends while its callback still runs", () => {
       await load.reached;
       database.expire();
 
-      await expect(booking).resolves.toMatchObject({
+      await expect(bounded(booking)).resolves.toMatchObject({
         error: { cause: timeout },
       });
 
@@ -800,13 +712,13 @@ describe("a transaction that ends while its callback still runs", () => {
       await load.reached;
       database.expire();
 
-      await expect(booking).resolves.toMatchObject({
+      await expect(bounded(booking)).resolves.toMatchObject({
         error: { cause: timeout },
       });
 
       load.release();
 
-      await expect(read.promise).rejects.toMatchObject({
+      await expect(bounded(read.promise)).rejects.toMatchObject({
         _tag: "AdapterError",
       });
     });
@@ -869,7 +781,7 @@ describe("a transaction that ends while its callback still runs", () => {
       await load.reached;
       database.expire();
 
-      await expect(booking).resolves.toMatchObject({ ok: false });
+      await expect(bounded(booking)).resolves.toMatchObject({ ok: false });
 
       load.release();
       await turn();
