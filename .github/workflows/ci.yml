@@ -28,6 +28,11 @@ jobs:
       - run: nub run attw
       # Docs in the package link only to files it ships (read from node_modules by people and agents).
       - run: nub run check:links
+      # The packed package in apps outside the repo: they must share its Effect types (ADR 012).
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0 # exact: the check depends on how Bun lays out two versions of Effect
+      - run: nub run check:consumers
 
   unit:
     runs-on: ubuntu-latest

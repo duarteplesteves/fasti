@@ -48,8 +48,13 @@ function restrict(patterns: object[]) {
 export default defineConfig({
   env: core.env,
   extends: [antiSlop, core, vitest, jsPlugins, strict],
-  // The examples import the built package, which the lint job doesn't install; CI typechecks them in `integration`.
-  ignorePatterns: [...core.ignorePatterns, "examples/**"],
+  // The examples and the consumer apps import the built package, which the lint job doesn't have; CI typechecks them in
+  // `integration` and with `check:consumers`.
+  ignorePatterns: [
+    ...core.ignorePatterns,
+    "examples/**",
+    "scripts/consumers/**",
+  ],
   jsPlugins: jsPlugins.jsPlugins,
   options: { reportUnusedDisableDirectives: "error", typeAware: true },
   overrides: [

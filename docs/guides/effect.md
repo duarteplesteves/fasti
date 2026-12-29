@@ -26,6 +26,18 @@ await Effect.runPromise(program.pipe(Effect.provide(AppScheduler.layer({ adapter
 
 Expected failures go to the error channel, tagged for `Effect.catchTag`. A bug in fasti dies.
 
+## Install
+
+Declare Effect in the package that imports it. In a monorepo, that is the app's own `package.json`, not only the root's:
+
+```bash
+npm install @fastijs/scheduler effect@^4.1
+```
+
+`effect` is a peer dependency of fasti, so fasti uses your app's version. Other packages in the workspace can use another one.
+
+If `yield*` on an Action gives `Type 'never' must have a '[Symbol.iterator]()' method`, or a type error names `[NodeInspectSymbol]`, your app and fasti resolve different versions of Effect. `skipLibCheck` doesn't help. Check that the app declares `effect@^4.1` itself, then reinstall.
+
 ## Type parameters
 
 `Scheduler<Self, Schema, Tx, Policies>()(key)`:

@@ -1,6 +1,6 @@
 # The Core
 
-The [Actions](./actions.md) are built on the Core: pure functions over rules and Bookings you pass in. Use them directly, from `@fastijs/scheduler/core`, when you keep Bookings yourself and only want the math. They need no database and have no dependencies.
+The [Actions](./actions.md) are built on the Core: pure functions over rules and Bookings you pass in. Use them directly, from `@fastijs/scheduler/core`, when you keep Bookings yourself and only want the math. They need no database and import no dependencies. The package as a whole still has [`effect@^4.1` as a required peer](../../README.md#install).
 
 ```typescript
 import {
