@@ -75,3 +75,7 @@ With Hooks (ADR 017, checkpoint 9a), `availability.set`'s `also` context gains `
 ## Amendment (2026-12-28): a Developer Field can matter to a Policy
 
 "Developer Fields don't affect scheduling" holds only for fields no Policy names in `requiresFields` (ADR 014, #321). Editing them directly with the ORM is still supported, but for a named field that edit runs no Policy.
+
+## Amendment (2026-12-29): Adapters refuse the developer's transaction (#337)
+
+Option 1 stayed possible by accident: `drizzleAdapter(tx)` compiled and ran, with fasti's own transaction as a savepoint. An Action could return `ok` and run its after-commit Hooks (ADR 017) before the real commit, and an outer `REPEATABLE READ` defeated the Resource Lock (ADR 008). The Drizzle and Prisma Adapters now take only a root client: an open transaction is a type error where the types can tell, and a `TypeError` when the Adapter is created. Custom Adapters need no change.

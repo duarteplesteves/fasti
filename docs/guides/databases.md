@@ -28,7 +28,7 @@ Inside your transaction, fasti's own would only be a savepoint, and releasing a 
 - **Your transaction can still roll back**, after the Action returned `ok` and the after-commit Hooks sent their emails.
 - **A savepoint can't change the isolation level.** On Postgres, the Resource Lock needs `READ COMMITTED`. Under an outer `REPEATABLE READ`, fasti would read an old snapshot and could book the same slot twice.
 
-To save your own rows with an Action, write them in its [`also`](./also.md). A root-client Action called inside your transaction isn't a substitute: it commits on its own connection, whatever your transaction does next, and can wait forever on rows your transaction has locked.
+To save your own rows with an Action, write them in its [`also`](./also.md). A root-client Action called inside your transaction isn't a substitute. On Postgres it commits on its own connection, whatever your transaction does next, and can wait forever on rows your transaction has locked. On SQLite it fails with `SQLITE_BUSY`.
 
 ## Drizzle on Postgres
 

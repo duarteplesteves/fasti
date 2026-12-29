@@ -39,7 +39,7 @@ await scheduler.book({
 });
 ```
 
-Don't just swap `tx` for `db` inside your transaction: the Action would then commit on its own, whatever your transaction does. Several Actions in one transaction aren't supported.
+Don't just swap `tx` for `db` inside your transaction: on Postgres the Action would then commit on its own, whatever your transaction does, and on SQLite it would fail with `SQLITE_BUSY`. Several Actions in one transaction aren't supported.
 
 ## From `0.9`
 
