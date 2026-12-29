@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isPgTransient } from "./postgres-lock.js";
+import { isPgTransient, parseLockTimeout } from "./postgres-lock.js";
 
 describe(isPgTransient, () => {
   it.each([
@@ -38,4 +38,21 @@ describe(isPgTransient, () => {
 
     expect(isPgTransient(error)).toBeFalsy();
   });
+});
+
+describe(parseLockTimeout, () => {
+  it.each([undefined, 1, 2000, 2_147_483_647])("takes %s", (ms) => {
+    expect(
+      parseLockTimeout(ms === undefined ? {} : { resourceLockTimeoutMs: ms })
+    ).toBe(ms);
+  });
+
+  it.each([0, -1, 0.5, Number.NaN, Infinity, 2_147_483_648])(
+    "refuses %s",
+    (resourceLockTimeoutMs) => {
+      expect(() => parseLockTimeout({ resourceLockTimeoutMs })).toThrow(
+        RangeError
+      );
+    }
+  );
 });

@@ -188,6 +188,7 @@ export type {
 export { AdapterError } from "./framework/errors.js";
 
 export type {
+  AdapterErrorReason,
   BookingNotFound,
   Conflict,
   ConflictingBooking,

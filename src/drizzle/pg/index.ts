@@ -12,3 +12,5 @@ export {
 // oxlint-enable typescript/no-deprecated
 
 export type { TableOptions } from "./tables.js";
+
+export type { PostgresAdapterOptions } from "../../adapter/postgres-lock.js";

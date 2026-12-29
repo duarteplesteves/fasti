@@ -18,10 +18,12 @@ import type {
   UpdateRecordResult,
   VerbGroup,
 } from "../adapter/contract.js";
+import { isLockTimeout } from "../adapter/lock-timeout.js";
 import type { BookingRecord, ResourceIdOf } from "../adapter/records.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { AdapterError, isAdapterError } from "./errors.js";
+import type { AdapterErrorReason } from "./errors.js";
 
 /** The Adapter's reads, as Effects that fail with {@link AdapterError}. */
 export interface EffectReads<S extends AnySchema> {
@@ -85,15 +87,27 @@ export interface EffectAdapter<S extends AnySchema, Tx> extends EffectReads<S> {
 }
 
 /**
- * Run an Adapter verb; any rejection is the Adapter failing.
+ * Run an Adapter verb; any rejection is the Adapter failing. `reasonFor` gives the `reason`, for `withResourceLock`: only its rejection can be a Resource Lock timeout.
  *
  * @returns An Effect of the verb's value; it fails with `AdapterError` wrapping the rejection.
  */
-function attempt<A>(run: () => Promise<A>): Effect.Effect<A, AdapterError> {
+function attempt<A>(
+  run: () => Promise<A>,
+  reasonFor: (cause: unknown) => AdapterErrorReason = () => "Unknown"
+): Effect.Effect<A, AdapterError> {
   return Effect.tryPromise({
-    catch: (cause) => new AdapterError(cause),
+    catch: (cause) => new AdapterError(cause, reasonFor(cause)),
     try: run,
   });
+}
+
+/**
+ * The `reason` for a rejection of `withResourceLock`, from the Adapter's mark.
+ *
+ * @returns `"ResourceLockTimeout"` when it is marked, otherwise `"Unknown"`.
+ */
+function lockReason(cause: unknown): AdapterErrorReason {
+  return isLockTimeout(cause) ? "ResourceLockTimeout" : "Unknown";
 }
 
 function liftReads<S extends AnySchema>(
@@ -198,7 +212,7 @@ export function liftAdapter<S extends AnySchema, Tx>(
 
               throw error;
             }
-          })
+          }, lockReason)
         )
       ),
   };

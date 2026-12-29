@@ -9,7 +9,13 @@ import type {
   RecordWrites,
   SchemaAdapter,
 } from "../adapter/contract.js";
-import { LOCK_NAMESPACE, isPgTransient } from "../adapter/postgres-lock.js";
+import {
+  LOCK_NAMESPACE,
+  acquireResourceLock,
+  isPgTransient,
+  parseLockTimeout,
+} from "../adapter/postgres-lock.js";
+import type { PostgresAdapterOptions } from "../adapter/postgres-lock.js";
 import { retryTransient } from "../adapter/retry.js";
 import { noOverlapConstraint } from "../schema/backstop-sql.js";
 import type { AnySchema } from "../schema/define-schema.js";
@@ -361,7 +367,7 @@ function recordWrites<S extends AnySchema>(
 }
 
 /** Params of {@link createPrismaAdapter}. */
-export interface CreatePrismaAdapterParams {
+export interface CreatePrismaAdapterParams extends PostgresAdapterOptions {
   /** `false` skips the Resource Lock: only for the negative control, never exported publicly. */
   readonly lock: boolean;
 }
@@ -373,8 +379,10 @@ export interface CreatePrismaAdapterParams {
  */
 export function createPrismaAdapter<DB extends AnyPostgresClient>(
   db: DB,
-  { lock }: CreatePrismaAdapterParams
+  { lock, ...options }: CreatePrismaAdapterParams
 ): Adapter<PrismaTxOf<DB>, "records"> {
+  const lockTimeoutMs = parseLockTimeout(options);
+
   return defineAdapter(
     <S extends AnySchema>(
       schema: S
@@ -432,19 +440,52 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
           await db.transaction(
             async (tx: Queryable) => {
               if (lock) {
-                // The Resource Lock (I2, I-lock-pg): the unit's first statement, held until COMMIT or ROLLBACK.
-                await query("withResourceLock", async () => {
-                  // A uuid hashes in Postgres's spelling: `A0EE…` and `a0ee…` are one Resource, so one lock.
-                  await tx.execute(
-                    (uuidIds
-                      ? tx.raw
-                          .sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int4, hashtext((${String(lockedId)}::uuid)::text))`
-                      : tx.raw
-                          .sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int4, hashtext(${String(lockedId)}::text))`
-                    )
-                      .affectedCount()
-                      .build()
-                  );
+                // The Resource Lock (I2, I-lock-pg): before any other work, held until COMMIT or ROLLBACK.
+                await acquireResourceLock(lockTimeoutMs, {
+                  limitWait: async (ms) =>
+                    await query("withResourceLock", async () => {
+                      // The new value is computed from `setting`, so the old one is read first.
+                      const [row] = await tx.query(
+                        tx.raw
+                          .sql`select setting as previous, set_config('lock_timeout', least(nullif(setting::int4, 0), ${ms}::int4)::text, true) as applied from pg_settings where name = 'lock_timeout'`
+                          .returnsRow({
+                            applied: "pg/text@1",
+                            previous: "pg/text@1",
+                          })
+                          .build()
+                      );
+
+                      if (row === undefined) {
+                        throw new Error("no lock_timeout in pg_settings");
+                      }
+
+                      return row.previous;
+                    }),
+                  lock: async () => {
+                    await query("withResourceLock", async () => {
+                      // A uuid hashes in Postgres's spelling: `A0EE…` and `a0ee…` are one Resource, so one lock.
+                      await tx.execute(
+                        (uuidIds
+                          ? tx.raw
+                              .sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int4, hashtext((${String(lockedId)}::uuid)::text))`
+                          : tx.raw
+                              .sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int4, hashtext(${String(lockedId)}::text))`
+                        )
+                          .affectedCount()
+                          .build()
+                      );
+                    });
+                  },
+                  restoreWait: async (previous) => {
+                    await query("withResourceLock", async () => {
+                      await tx.execute(
+                        tx.raw
+                          .sql`select set_config('lock_timeout', ${previous}::text, true)`
+                          .affectedCount()
+                          .build()
+                      );
+                    });
+                  },
                 });
               }
 
@@ -562,10 +603,12 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
  * The Prisma Adapter, over the fasti tables in your contract, Plugin tables included: from {@link prismaModels},
  * `prismaSchema` or your own models. `tx` is Prisma's own transaction, for your writes in the same unit of work.
  *
+ * @param options - `resourceLockTimeoutMs` limits the wait for the Resource Lock; an invalid one throws a `RangeError`.
  * @returns The Adapter, to pass in `createScheduler`'s `adapter`.
  */
 export function prismaAdapter<DB extends AnyPostgresClient>(
-  db: DB
+  db: DB,
+  options: PostgresAdapterOptions = {}
 ): Adapter<PrismaTxOf<DB>, "records"> {
-  return createPrismaAdapter(db, { lock: true });
+  return createPrismaAdapter(db, { ...options, lock: true });
 }

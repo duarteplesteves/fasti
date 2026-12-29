@@ -74,3 +74,12 @@ Building the Framework in checkpoint 4 settled two details:
 ## Amendment (2026-12-23): plain write Actions take options (#277)
 
 A plain write Action takes a second argument, `{ onDiagnostic }`, that the Effect form doesn't have. The params stay the same in both forms. An Effect caller already chooses its `Logger` per call, through its context; a plain caller has no context to choose one in. Options never reach a Plugin, Policy, Hook, `also` or Adapter (ADR 017's amendment of the same day).
+
+## Amendment (2026-12-29): `AdapterError` has a `reason` (#325)
+
+`AdapterError` carries `reason: "ResourceLockTimeout" | "Unknown"`, in both forms. `"ResourceLockTimeout"` means the Adapter confirmed that it couldn't take the Resource Lock in time (ADR 008's amendment of the same day).
+
+- **A field, not a new `_tag`.** It is an operational failure, so every Action's error union stays as it was, and so does an exhaustive `switch`. It isn't a `SlotConflict` either: the slot was never checked.
+- **Only what is confirmed.** `"Unknown"` is the default, and covers everything else. This isn't a taxonomy of database errors: the driver's error stays on `cause`, for the developer to read.
+- **Older errors.** An `AdapterError` from a version without `reason`, met in an Effect-native Policy's `load`, is still recognised by its structure, and becomes one with reason `"Unknown"` and the same `cause`.
+- **Privacy.** Diagnostics don't carry the `reason`, a cause, SQL or a Resource id.

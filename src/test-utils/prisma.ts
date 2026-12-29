@@ -43,8 +43,29 @@ export function withInstants(
 /** A contract the Postgres client accepts. */
 type AnyContract = Parameters<typeof postgres>[0]["contract"];
 
+/** A Prisma client on `pool`, with a transaction deadline when `timeout` is given. */
+export function prismaOn<C extends AnyContract>(
+  contract: C,
+  pool: FreshDatabase["pool"],
+  timeout?: number
+): ReturnType<typeof postgres<C>> {
+  // SAFETY: the same pg Pool at runtime; Prisma pins its own copy of @types/pg, so the types differ.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- two copies of one declaration.
+  const pg = pool as unknown as NonNullable<
+    Parameters<typeof postgres>[0]["pg"]
+  >;
+
+  return postgres({
+    contract,
+    pg,
+    transactionOptions: timeout === undefined ? undefined : { timeout },
+  });
+}
+
 /** A fresh database for one test file, with `contract` applied. */
 export interface PrismaTestDatabase<C extends AnyContract> {
+  /** The database's own URL. */
+  readonly url: string;
   readonly db: ReturnType<typeof postgres<C>>;
   /** The pool `db` runs on, for statements outside Prisma (resets, a Drizzle client on the same database). */
   readonly pool: FreshDatabase["pool"];
@@ -100,13 +121,12 @@ export async function prismaTestDatabase<C extends AnyContract>(
     throw error;
   }
 
-  // SAFETY: the same pg Pool at runtime; Prisma pins its own copy of @types/pg, so the types differ.
-  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- two copies of one declaration.
-  const pg = fresh.pool as unknown as NonNullable<
-    Parameters<typeof postgres>[0]["pg"]
-  >;
-
-  return { db: postgres({ contract, pg }), drop, pool: fresh.pool };
+  return {
+    db: prismaOn(contract, fresh.pool),
+    drop,
+    pool: fresh.pool,
+    url: fresh.url,
+  };
 }
 
 /**

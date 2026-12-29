@@ -33,6 +33,24 @@ const adapter = drizzleAdapter(db);
 
 Units of work, `also` and in-transaction Hooks included, run at `READ COMMITTED` whatever your database's default isolation level, because the Resource Lock needs it. A unit that fails with a deadlock or serialization failure reruns whole, up to 3 attempts.
 
+### Waiting for the lock
+
+Writes on one Resource take turns. By default fasti sets no limit on the wait: only your database's own settings, such as `lock_timeout`, do. To stop waiting sooner, pass a limit to either Postgres Adapter:
+
+```typescript
+const adapter = drizzleAdapter(db, { resourceLockTimeoutMs: 2000 });
+// or, on Prisma
+const adapter = prismaAdapter(db, { resourceLockTimeoutMs: 2000 });
+```
+
+Past it, the write fails with an `AdapterError` whose `reason` is `"ResourceLockTimeout"`: see [When the Resource Lock times out](./actions.md#when-the-resource-lock-times-out). A `lock_timeout` set in your database gives the same `reason` when it ends the wait for this lock, with or without the option.
+
+- **The value** is a whole number of milliseconds, from 1 to 2,147,483,647. Anything else throws when you create the Adapter.
+- **The shorter limit wins**, when your database has a `lock_timeout` too.
+- **It covers only the wait for this lock**, not the whole Action. Waiting for a pooled connection isn't counted, and neither are your `also`, your Hooks or any other lock: fasti puts `lock_timeout` back before they run. A [rerun](#drizzle-on-postgres) after a deadlock waits again, with the full limit.
+- **Leave room before your other deadlines**, such as Postgres's `statement_timeout` or Prisma's `transactionOptions: { timeout }`. Whichever ends first decides the error, and those give `reason: "Unknown"`: they also end slow work that never waited for a lock, so fasti can't tell why. With Prisma's at 5 seconds, a limit of 2 leaves 3 for the work.
+- **It costs two more statements** per write. Without the option there are none.
+
 ### Indexes
 
 The builders declare an index on the Resource id, `start` and `end` (`<table>_resource_start_idx`), or on the Resource id alone for an untimed Plugin table (`<table>_resource_idx`), so fasti's reads don't scan the whole table. After upgrading fasti, generate a migration.
@@ -295,6 +313,7 @@ Other precisions of the Temporal types work too, as before. A type that reads as
 
 - **The lock** is the same advisory lock as the Drizzle Postgres Adapter's, so units through either on one Resource exclude each other.
 - **Isolation and retries** are the same too: `READ COMMITTED`, and a unit that fails with a serialization failure or deadlock reruns whole, `also` included, up to 3 attempts. `tx` is Prisma's own transaction.
+- **Waiting for the lock** has no limit from fasti by default, but it counts towards Prisma's `transactionOptions: { timeout }`. Set a shorter [`resourceLockTimeoutMs`](#waiting-for-the-lock) to tell that wait from other failures.
 - **Indexes.** The models declare the same [indexes](#indexes), under the same names: plan a migration after upgrading.
 
 ### The backstop on Prisma

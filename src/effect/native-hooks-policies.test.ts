@@ -374,6 +374,7 @@ describe("Effect-native Hooks and Policies", () => {
       _tag: "AdapterError",
       cause: new Error("db down"),
       name: "AdapterError",
+      reason: "ResourceLockTimeout",
     } as const) satisfies AdapterError;
 
     const custom = { _tag: "AdapterError", offline: true } as const;
@@ -428,10 +429,56 @@ describe("Effect-native Hooks and Policies", () => {
 
     await expect(Effect.runPromise(failed)).resolves.toBe(foreign);
     expect(reasons).toStrictEqual([foreign.cause]);
+
     await expect(Effect.runPromise(bookWith(custom))).resolves.toStrictEqual({
       _tag: "PolicyLoadError",
       error: custom,
       policy: "remote",
+    });
+  });
+
+  it("turn an AdapterError from a version without `reason` into one of reason Unknown", async () => {
+    const legacy = Object.assign(new Error("The Adapter failed."), {
+      _tag: "AdapterError",
+      cause: new Error("db down"),
+      name: "AdapterError",
+    } as const);
+
+    const legacyPolicies = [
+      definePolicy(
+        schema,
+        { appliesTo: ["book"], name: "remote" },
+        () => Effect.fail(legacy),
+        () => null
+      ),
+    ] as const;
+
+    class Older extends Scheduler<
+      Older,
+      typeof schema,
+      Tx,
+      typeof legacyPolicies
+    >()("test/Older") {}
+
+    const failed = Older.use((scheduler) => scheduler.book(slot)).pipe(
+      Effect.flip,
+      Effect.provide(
+        Older.layer({
+          adapter: memoryAdapter(),
+          policies: legacyPolicies,
+          schema,
+        })
+      )
+    );
+
+    expectTypeOf<
+      Extract<Effect.Success<typeof failed>, { _tag: "PolicyLoadError" }>
+    >().toBeNever();
+
+    await expect(Effect.runPromise(failed)).resolves.toMatchObject({
+      _tag: "AdapterError",
+      cause: legacy.cause,
+      reason: "Unknown",
     });
   });
 
