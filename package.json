@@ -88,12 +88,10 @@
     "typecheck:budget": "node bench/types/check-budget.ts",
     "publint": "publint",
     "check:links": "node scripts/check-pack-links.ts",
+    "check:install": "node scripts/check-install.ts",
     "attw": "attw --pack --profile esm-only",
     "test:integration": "vitest run --project conformance",
     "release": "nub run build && changeset publish"
-  },
-  "dependencies": {
-    "effect": "^4.1"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.6",
@@ -107,6 +105,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "drizzle-kit": "1.0.0-rc.5",
     "drizzle-orm": "1.0.0-rc.5",
+    "effect": "^4.2.1",
     "eslint-plugin-jsdoc": "^65.9.2",
     "eslint-plugin-tsdoc": "^0.5.4",
     "fast-check": "^5.0.1",
@@ -124,6 +123,7 @@
   "peerDependencies": {
     "@prisma/orm-postgres": "^8.0.1",
     "drizzle-orm": ">=1.0.0-rc.5 <2",
+    "effect": "^4.1",
     "vitest": "^5.1.0"
   },
   "peerDependenciesMeta": {

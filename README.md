@@ -101,6 +101,10 @@ bun add @fastijs/scheduler
 
 fasti needs a runtime with native `Temporal`: **Node.js 26+ or Bun 1.4+**.
 
+fasti is built on [Effect](https://effect.website), a required peer dependency (`effect@^4.1`). npm, Bun, pnpm and nub install it for you by default, and you don't need to know it to use the plain API. Add it yourself, with `npm install effect@^4.1`, if your package manager doesn't install peers (the error is `Cannot find package 'effect'`), or if your code [imports Effect](./docs/guides/effect.md#install).
+
+An app that itself depends on another major, such as Effect 3, conflicts with it, even if it uses only the plain API or the Core: see [Migrating](./docs/guides/migrating.md#from-011).
+
 **Using a coding agent?** The package ships a `fasti` skill that points the agent to these docs and the mistakes to avoid. Link it from `node_modules` with `npx skills experimental_sync`, so it updates with the package, or install it from GitHub with `npx skills add duarteplesteves/fasti --skill fasti`.
 
 ## Quickstart on Postgres
@@ -424,7 +428,7 @@ await scheduler.book(theEveBefore); // PolicyViolation: [{ policy: "holidayEve",
 | [Databases](./docs/guides/databases.md)               | Set up Postgres or SQLite                              |
 | [Custom Adapters](./docs/guides/custom-adapter.md)    | Connect another database, and test it                  |
 | [The Core](./docs/guides/core.md)                     | Use the slot math alone, with no database              |
-| [Migrating](./docs/guides/migrating.md)               | Upgrade from `0.6`                                     |
+| [Migrating](./docs/guides/migrating.md)               | Upgrade from an earlier version                        |
 
 **Reference:** [glossary](./GLOSSARY.md) · [decision records](./docs/adr/) · [changelog](./CHANGELOG.md) · [roadmap](./ROADMAP.md)
 
@@ -451,6 +455,7 @@ nub run typecheck    # types, tests included
 nub run test         # unit tests
 nub run bench        # benchmarks; also `bun --bun run bench`. Compare runs by `min`: garbage collection skews the mean
 nub run build        # then `nub run publint` and `nub run attw` check the published package
+nub run check:install  # installs the built package in apps outside the repo; needs network, npm and Bun
 ```
 
 ## License

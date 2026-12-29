@@ -21,6 +21,10 @@ interface PackageJson {
       string | { readonly types: string; readonly default: string }
     >
   >;
+  readonly peerDependencies: Readonly<Record<string, string>>;
+  readonly peerDependenciesMeta: Readonly<
+    Record<string, { readonly optional: boolean }>
+  >;
 }
 
 // SAFETY: our own package.json, shaped as above.
@@ -185,8 +189,13 @@ describe("package export surface", () => {
     >();
   });
 
-  it("the package's only runtime dependency is effect (ADR 012)", () => {
-    expect(pkg.dependencies).toStrictEqual({ effect: "^4.1" });
+  it("the package's only required dependency is effect, as a peer (ADR 012)", () => {
+    const required = Object.entries(pkg.peerDependencies).filter(
+      ([name]) => pkg.peerDependenciesMeta[name]?.optional !== true
+    );
+
+    expect(pkg.dependencies).toBeUndefined();
+    expect(required).toStrictEqual([["effect", "^4.1"]]);
   });
 
   it("the Core imports nothing outside itself", () => {
