@@ -195,17 +195,23 @@ describe.skipIf(url === undefined)("backstopStep on Postgres", () => {
     ]);
   });
 
-  it("keeps the app's own exclusion constraint after a table rename, and both still refuse overlaps", async () => {
+  it("keeps the app's own exclusion constraint after a rename with a flip of blocking, and both still refuse overlaps", async () => {
     await run(backstopStep(heldSchema(true)));
     await addCustomerExclusion();
     const [, app] = await exclusions("booking");
     await database.pool.query(`alter table booking rename to appts`);
-    const renamed = backstopStep(heldSchema(true, "appts"));
+    const renamed = backstopStep(heldSchema(false, "appts"));
 
     await run(renamed);
     const after = await exclusions("appts");
 
-    expect(after).toMatchObject([{ name: "appts_no_overlap" }, app]);
+    expect(after).toMatchObject([
+      {
+        definition: excludeOver("(status = 'booked'::text)"),
+        name: "appts_no_overlap",
+      },
+      app,
+    ]);
 
     await expect(run(renamed)).resolves.toBe("skipped");
     await expect(exclusions("appts")).resolves.toStrictEqual(after);

@@ -369,7 +369,7 @@ rawSql({
   execute: [
     {
       description: "Drop booking_no_overlap",
-      sql: 'alter table "booking" drop constraint "booking_no_overlap"',
+      sql: 'alter table "booking" drop constraint if exists "booking_no_overlap"',
     },
   ],
   postcheck: [],
@@ -383,9 +383,9 @@ Do the same if you renamed the table and the old backstop, without the comment, 
 
 In those versions, `backstopStep` dropped **every** exclusion constraint on the Booking table whose name ended in `_no_overlap`, yours included, and the migration still succeeded. Upgrading fasti doesn't change migrations already written, and doesn't bring back a dropped constraint. If you have such a constraint of your own:
 
-1. **Migrations not applied yet, on any database:** look in the `ops.json` next to `migration.ts` for a step described as `Drop every earlier backstop`. If no database has run it, emit it again with the new version. Otherwise leave it as it is, because its history is already recorded, and rename your constraint on the databases still to run it, so its name doesn't end in `_no_overlap`.
-2. **Databases that already ran one:** run the query above and compare the result with the constraints you expect.
-3. **To restore one that is missing**, first look for rows that overlap: Postgres refuses to add the constraint while there are any. Then add it in a new migration. Don't edit one that has been applied.
+1. **Check each database that ran one:** run the query above and compare the result with the constraints you expect.
+2. **Look for migrations still to run:** in the `ops.json` next to each `migration.ts`, an old step is described as `Drop every earlier backstop`. If no database has run it and no later migration touches the Booking table, emit it again with the new version. Otherwise leave it as it is, since running the file again rebuilds its backstop from today's schema, and put your constraint back afterwards, as in step 3. Never edit a migration a database has applied.
+3. **To put your constraint back**, first look for rows that overlap: Postgres refuses to add it while there are any. Then use a `rawSql` operation like the one above, in the next migration Prisma plans for a contract change. Give it two statements, `alter table … drop constraint if exists …` and then your `alter table … add constraint …`, so it also works on databases that still have the constraint, and on new ones that run every migration from the start. If you can't wait for the next migration, run the same two statements on the database yourself in one transaction, and still add the operation later.
 
 ## Rules finer than a microsecond
 

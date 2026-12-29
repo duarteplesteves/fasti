@@ -50,6 +50,7 @@ export function backstopSql(
     .blockingStored.map(sqlLiteral)
     .join(", ");
 
+  // backstopStep recognises its own constraint by this text: changing its wording needs a second pattern there.
   return [
     "create extension if not exists btree_gist",
     `alter table ${sqlIdentifier(schema.names.tables.booking)} add constraint ${sqlIdentifier(noOverlapConstraint(schema))} exclude using gist (${sqlIdentifier(columns.resourceId)} with =, tstzrange(${sqlIdentifier(columns.start)}, ${sqlIdentifier(columns.end)}, '[)') with &&) where (${sqlIdentifier(columns.status)} in (${blocking}))`,

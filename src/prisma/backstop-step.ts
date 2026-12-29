@@ -15,7 +15,7 @@ export type BackstopStep = Parameters<typeof rawSql>[0];
 const MARK = "fasti backstop: ";
 
 /** The `like` pattern of every comment `backstopStep` has written, whatever the names and Statuses were. Released databases hold this form. */
-const MARKED = `${MARK}alter table "%" add constraint "%" exclude using gist ("%" with =, tstzrange("%", "%", '[)') with &&) where ("%" in (%))`;
+const MARKED_PATTERN = `${MARK}alter table "%" add constraint "%" exclude using gist ("%" with =, tstzrange("%", "%", '[)') with &&) where ("%" in (%))`;
 
 const GUIDE =
   "https://github.com/duarteplesteves/fasti/blob/main/docs/guides/databases.md#constraints-backstopstep-refuses-to-touch";
@@ -24,7 +24,7 @@ const GUIDE =
  * Drop the backstop fasti marked as its own on `table`, if there is one. Raises before it drops anything when two are marked,
  * or when something else has `name`. The guidance is in the message: Prisma's runner doesn't show a hint.
  */
-function replaceOwned(table: string, name: string): string {
+function dropOwned(table: string, name: string): string {
   return `do $fasti$ declare
   booking regclass := to_regclass(${sqlLiteral(sqlIdentifier(table))});
   owned oid[];
@@ -33,7 +33,7 @@ function replaceOwned(table: string, name: string): string {
 begin
   select coalesce(array_agg(oid), '{}'), string_agg(quote_ident(conname), ', ' order by conname) into owned, names
     from pg_constraint where conrelid = booking and contype = 'x'
-      and obj_description(oid, 'pg_constraint') like ${sqlLiteral(MARKED)};
+      and obj_description(oid, 'pg_constraint') like ${sqlLiteral(MARKED_PATTERN)};
   if cardinality(owned) > 1 then
     raise exception 'More than one constraint on % is marked as fasti''s backstop: %. Nothing was dropped. Remove the comment from any that is not fasti''s. See ${GUIDE}', booking, names;
   end if;
@@ -77,7 +77,7 @@ export function backstopStep(schema: AnySchema): BackstopStep {
       { description: "Create btree_gist", sql: extension },
       {
         description: `Drop fasti's earlier backstop on "${table}"`,
-        sql: replaceOwned(table, name),
+        sql: dropOwned(table, name),
       },
       { description: `Add "${name}"`, sql: add },
       {
