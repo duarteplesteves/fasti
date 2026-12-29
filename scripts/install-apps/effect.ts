@@ -13,7 +13,7 @@ class AppScheduler extends Scheduler<
   AppScheduler,
   typeof schema,
   TxOf<typeof adapter>
->()("consumer/AppScheduler") {}
+>()("install/AppScheduler") {}
 
 const slot = {
   end: Temporal.Instant.from("2030-01-01T11:00Z"),

@@ -455,7 +455,7 @@ nub run typecheck    # types, tests included
 nub run test         # unit tests
 nub run bench        # benchmarks; also `bun --bun run bench`. Compare runs by `min`: garbage collection skews the mean
 nub run build        # then `nub run publint` and `nub run attw` check the published package
-nub run check:consumers  # installs the built package in apps outside the repo; needs network, npm and Bun
+nub run check:install  # installs the built package in apps outside the repo; needs network, npm and Bun
 ```
 
 ## License

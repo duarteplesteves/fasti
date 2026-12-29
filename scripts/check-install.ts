@@ -54,11 +54,11 @@ function writeManifest(dir: string, manifest: AppManifest): void {
   );
 }
 
-/** Type-checks and runs one of `scripts/consumers` in `app`. Returns the version of Effect fasti got. */
-function checkApp(app: string, consumer: "effect.ts" | "plain.ts"): string {
+/** Type-checks and runs one of `scripts/install-apps` in `app`. Returns the version of Effect fasti got. */
+function checkApp(app: string, program: "effect.ts" | "plain.ts"): string {
   copyFileSync(
-    path.join(import.meta.dirname, "consumers", consumer),
-    path.join(app, consumer)
+    path.join(import.meta.dirname, "install-apps", program),
+    path.join(app, program)
   );
 
   writeFileSync(
@@ -74,20 +74,22 @@ function checkApp(app: string, consumer: "effect.ts" | "plain.ts"): string {
         target: "ESNext",
         types: ["node"],
       },
-      files: [consumer],
+      files: [program],
     })
   );
 
-  run(app, process.execPath, consumer);
+  run(app, process.execPath, program);
   run(app, process.execPath, tsc);
 
-  const entry = createRequire(path.join(app, consumer)).resolve(PACKAGE);
+  const entry = createRequire(path.join(app, program)).resolve(PACKAGE);
 
   return effectVersion(entry);
 }
 
 // Real path: macOS links its temporary directory, and resolution compares real paths.
-const temporary = realpathSync(mkdtempSync(path.join(tmpdir(), "consumers-")));
+const temporary = realpathSync(
+  mkdtempSync(path.join(tmpdir(), "check-install-"))
+);
 
 try {
   run(
@@ -152,7 +154,7 @@ try {
     checkApp(app, "plain.ts");
   }
 
-  console.log("\nConsumers OK.");
+  console.log("\nInstalls OK.");
 } finally {
   rmSync(temporary, { force: true, recursive: true });
 }
