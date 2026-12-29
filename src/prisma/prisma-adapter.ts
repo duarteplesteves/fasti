@@ -447,7 +447,7 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
                       // The new value is computed from `setting`, so the old one is read first.
                       const [row] = await tx.query(
                         tx.raw
-                          .sql`select setting as previous, set_config('lock_timeout', least(nullif(setting::int4, 0), ${ms}::int4)::text, true) as applied from pg_settings where name = 'lock_timeout'`
+                          .sql`select setting as previous, set_config('lock_timeout', least(nullif(setting::int4, 0), ${ms}::int4)::text, true) as applied from pg_catalog.pg_settings where name = 'lock_timeout'`
                           .returnsRow({
                             applied: "pg/text@1",
                             previous: "pg/text@1",

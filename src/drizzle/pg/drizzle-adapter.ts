@@ -325,7 +325,7 @@ export function createDrizzleAdapter<DB extends AnyPgDatabase>(
                           previous: sql<string>`setting`,
                           applied: sql<string>`set_config('lock_timeout', least(nullif(setting::int4, 0), ${ms}::int4)::text, true)`,
                         })
-                        .from(sql`pg_settings`)
+                        .from(sql`pg_catalog.pg_settings`)
                         .where(sql`name = 'lock_timeout'`);
 
                       if (row === undefined) {

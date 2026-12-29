@@ -412,6 +412,22 @@ export function lockTimeoutSuite<Tx>({
       });
     });
 
+    it("restores the real setting even when a temporary table shadows pg_settings", async () => {
+      const { pool } = session({ lock_timeout: "65ms" });
+      await pool.query(
+        "create temp table pg_settings as select 'lock_timeout' as name, '0' as setting"
+      );
+
+      const adapter = makeAdapter(pool, { resourceLockTimeoutMs: 160 })(schema);
+
+      await expect(
+        adapter.withResourceLock(
+          room,
+          async ({ tx }) => await lockTimeoutIn(tx)
+        )
+      ).resolves.toBe("65ms");
+    });
+
     it.each(["0", "65ms", "950ms"])(
       "a lock_timeout of %s is back before the work, and after commit and rollback",
       async (setting) => {
