@@ -1,5 +1,6 @@
-import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, is, lt, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { SQLiteAsyncTransaction } from "drizzle-orm/sqlite-core";
 import type { SQLiteAsyncDatabase, SQLiteTable } from "drizzle-orm/sqlite-core";
 
 import { defineAdapter } from "../../adapter/contract.js";
@@ -12,6 +13,7 @@ import type {
   RecordWrites,
   SchemaAdapter,
 } from "../../adapter/contract.js";
+import { openTransactionError } from "../../adapter/open-transaction.js";
 import { serialize } from "../../adapter/queue.js";
 import type { Serialize } from "../../adapter/queue.js";
 import type { ResourceIdOf } from "../../adapter/records.js";
@@ -33,6 +35,11 @@ import { bookingTable, recordTables } from "./tables.js";
 /** A database on an async driver (libsql); a sync driver's `"sync"` database doesn't type-check. */
 // oxlint-disable-next-line typescript/no-explicit-any -- any async database, whatever its run result and relations.
 type AnyAsyncSQLiteDatabase = SQLiteAsyncDatabase<"async", any, any>;
+
+/** A root client: every Drizzle transaction has a `rollback`, and no root client does. */
+type RootAsyncSQLiteDatabase = AnyAsyncSQLiteDatabase & {
+  readonly rollback?: never;
+};
 
 /** The transaction type of `DB`, as its `transaction` callback receives it. */
 type TxOf<DB extends AnyAsyncSQLiteDatabase> = Parameters<
@@ -307,10 +314,14 @@ function recordWrites<S extends AnySchema>(
  *
  * @returns The Adapter.
  */
-export function createDrizzleAdapter<DB extends AnyAsyncSQLiteDatabase>(
+export function createDrizzleAdapter<DB extends RootAsyncSQLiteDatabase>(
   db: DB,
   { lock }: CreateDrizzleAdapterParams
 ): Adapter<TxOf<DB>, "records"> {
+  if (is(db, SQLiteAsyncTransaction)) {
+    throw openTransactionError("drizzleAdapter");
+  }
+
   return defineAdapter(
     <S extends AnySchema>(schema: S): SchemaAdapter<S, TxOf<DB>, "records"> => {
       const table = bookingTable(schema);
@@ -412,13 +423,14 @@ export function createDrizzleAdapter<DB extends AnyAsyncSQLiteDatabase>(
  * The Drizzle SQLite Adapter, over your tables made with {@link bookingTable},
  * and {@link recordTables} if its Plugins declare tables (`availability()`'s and `blocks()`'s among them).
  * `tx` is Drizzle's own transaction, for your writes in the same unit of work.
+ * `db` is the root client: an open transaction throws a `TypeError`.
  * Use a libsql *file* database on an async driver; leave libsql's `timeout` unset, as it blocks the event loop.
  * Write to the file from one process only: units in one process wait their turn, but another
  * process's writer makes a unit fail with `SQLITE_BUSY`.
  *
  * @returns The Adapter, to pass in `createScheduler`'s `adapter`.
  */
-export function drizzleAdapter<DB extends AnyAsyncSQLiteDatabase>(
+export function drizzleAdapter<DB extends RootAsyncSQLiteDatabase>(
   db: DB
 ): Adapter<TxOf<DB>, "records"> {
   return createDrizzleAdapter(db, { lock: true });

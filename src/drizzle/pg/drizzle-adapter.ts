@@ -1,4 +1,5 @@
-import { DrizzleQueryError, and, asc, eq, gt, lt, sql } from "drizzle-orm";
+import { DrizzleQueryError, and, asc, eq, gt, is, lt, sql } from "drizzle-orm";
+import { PgAsyncTransaction } from "drizzle-orm/pg-core";
 import type { PgAsyncDatabase, PgTable } from "drizzle-orm/pg-core";
 
 import { defineAdapter } from "../../adapter/contract.js";
@@ -10,6 +11,7 @@ import type {
   RecordWrites,
   SchemaAdapter,
 } from "../../adapter/contract.js";
+import { openTransactionError } from "../../adapter/open-transaction.js";
 import {
   LOCK_NAMESPACE,
   acquireResourceLock,
@@ -39,6 +41,9 @@ import { bookingTable, recordTables } from "./tables.js";
 
 // oxlint-disable-next-line typescript/no-explicit-any -- any database, whatever its driver and relations.
 type AnyPgDatabase = PgAsyncDatabase<any, any>;
+
+/** A root client: every Drizzle transaction has a `rollback`, and no root client does. */
+type RootPgDatabase = AnyPgDatabase & { readonly rollback?: never };
 
 /** The transaction type of `DB`, as its `transaction` callback receives it. */
 type TxOf<DB extends AnyPgDatabase> = Parameters<
@@ -315,10 +320,14 @@ function recordWrites<S extends AnySchema>(
  *
  * @returns The Adapter.
  */
-export function createDrizzleAdapter<DB extends AnyPgDatabase>(
+export function createDrizzleAdapter<DB extends RootPgDatabase>(
   db: DB,
   { lock, ...options }: CreateDrizzleAdapterParams
 ): Adapter<TxOf<DB>, "records"> {
+  if (is(db, PgAsyncTransaction)) {
+    throw openTransactionError("drizzleAdapter");
+  }
+
   const lockTimeoutMs = parseLockTimeout(options);
 
   return defineAdapter(
@@ -463,11 +472,12 @@ export function createDrizzleAdapter<DB extends AnyPgDatabase>(
  * The Drizzle Postgres Adapter, over your tables made with {@link bookingTable},
  * and {@link recordTables} if its Plugins declare tables (`availability()`'s and `blocks()`'s among them).
  * `tx` is Drizzle's own transaction, for your writes in the same unit of work.
+ * `db` is the root client: an open transaction throws a `TypeError`.
  *
  * @param options - `resourceLockTimeoutMs` limits the wait for the Resource Lock; an invalid one throws a `RangeError`.
  * @returns The Adapter, to pass in `createScheduler`'s `adapter`.
  */
-export function drizzleAdapter<DB extends AnyPgDatabase>(
+export function drizzleAdapter<DB extends RootPgDatabase>(
   db: DB,
   options: PostgresAdapterOptions = {}
 ): Adapter<TxOf<DB>, "records"> {

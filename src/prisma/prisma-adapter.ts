@@ -9,6 +9,7 @@ import type {
   RecordWrites,
   SchemaAdapter,
 } from "../adapter/contract.js";
+import { openTransactionError } from "../adapter/open-transaction.js";
 import {
   LOCK_NAMESPACE,
   acquireResourceLock,
@@ -433,6 +434,11 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
   db: DB,
   { lock, ...options }: CreatePrismaAdapterParams
 ): Adapter<PrismaTxOf<DB>, "records"> {
+  // On Prisma's public TransactionContext only; a root client has a `transaction` method too, so that can't tell them apart.
+  if ("invalidated" in db) {
+    throw openTransactionError("prismaAdapter");
+  }
+
   const lockTimeoutMs = parseLockTimeout(options);
 
   return defineAdapter(
@@ -612,6 +618,7 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
 /**
  * The Prisma Adapter, over the fasti tables in your contract, Plugin tables included: from {@link prismaModels},
  * `prismaSchema` or your own models. `tx` is Prisma's own transaction, for your writes in the same unit of work.
+ * `db` is the root client: an open transaction throws a `TypeError`.
  *
  * @param options - `resourceLockTimeoutMs` limits the wait for the Resource Lock; an invalid one throws a `RangeError`.
  * @returns The Adapter, to pass in `createScheduler`'s `adapter`.

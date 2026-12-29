@@ -38,6 +38,10 @@ import {
   lockTimeoutSuite,
   untilWaiting,
 } from "../test-utils/lock-timeout-suite.js";
+import {
+  lockVisibilityTest,
+  openTransactionSuite,
+} from "../test-utils/open-transaction-suite.js";
 import { postgresUrl } from "../test-utils/postgres.js";
 import {
   DATE,
@@ -968,6 +972,33 @@ describe.skipIf(url === undefined).each(sources)(
     });
 
     // The rest of the file holds no contract source-specific behaviour: it runs on the TypeScript one only.
+    describe.runIf(name === "TypeScript")("the client it takes", () => {
+      openTransactionSuite<Tx>({
+        adapterIn: (tx) =>
+          // @ts-expect-error an open transaction isn't a root client
+          prismaAdapter(tx),
+        bookings: async () => {
+          const { rowCount } = await database.pool.query(
+            `select 1 from ${uuidIdSchema.names.tables.booking}`
+          );
+
+          return rowCount ?? 0;
+        },
+        makeAdapter: () => prismaAdapter(database.db),
+        name: "prismaAdapter",
+        nested: async (tx, work) => {
+          await tx.transaction(work);
+        },
+        probe,
+        reset: async () => {
+          await truncate(uuidIdSchema);
+        },
+        transaction: async (work) => {
+          await database.db.transaction(work);
+        },
+      });
+    });
+
     describe.runIf(name === "TypeScript")("the Resource Lock's limits", () => {
       lockTimeoutSuite<Tx>({
         lockTimeoutIn: async (tx) => {
@@ -1066,6 +1097,11 @@ describe.skipIf(url === undefined).each(sources)(
 
         afterAll(async () => {
           await strict?.drop();
+        });
+
+        lockVisibilityTest({
+          makeAdapter: (pool) => prismaAdapter(prismaOn(contract, pool)),
+          url: () => strict.url,
         });
 
         it.each(concurrencyCases.filter((c) => runsOn(c, textIdSchema)))(
