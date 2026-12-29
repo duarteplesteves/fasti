@@ -94,6 +94,26 @@ function fieldValues(
   );
 }
 
+const SLOT_MS = 2 * 3_600_000;
+const SLOTS_IN_2030 = (365 * 24 * 3_600_000) / SLOT_MS;
+
+let slots = 0;
+
+/**
+ * A random Instant in the first hour of the next two-hour slot of 2030, so one-hour Bookings never overlap by chance.
+ *
+ * @returns The Instant.
+ */
+function nextStart(): Temporal.Instant {
+  const slot = slots % SLOTS_IN_2030;
+
+  slots += 1;
+
+  return Temporal.Instant.fromEpochMilliseconds(
+    Date.UTC(2030, 0, 1) + slot * SLOT_MS + randomInt(3_600_000)
+  );
+}
+
 /** Params of {@link newBooking}. */
 export interface NewBookingParams<S extends AnySchema> {
   readonly resourceId: ResourceIdOf<S>;
@@ -103,7 +123,7 @@ export interface NewBookingParams<S extends AnySchema> {
 }
 
 /**
- * A new Booking one hour long, with a generated value for every Developer Field.
+ * A new Booking one hour long, with a generated value for every Developer Field. It overlaps no other one this returns.
  *
  * @returns The Booking record, not yet stored.
  */
@@ -111,7 +131,7 @@ export function newBooking<S extends AnySchema>(
   schema: S,
   { optionalFields, resourceId, status }: NewBookingParams<S>
 ): BookingRecord<S> {
-  const start = instant();
+  const start = nextStart();
   const fields = fieldValues(schema.booking.fields, optionalFields);
 
   // SAFETY: `fields` holds one value of the declared kind per Developer Field (null when optional and unset).

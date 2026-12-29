@@ -288,7 +288,7 @@ The model is then yours to maintain:
 - **Its columns, constraints, indexes, defaults, relations and migrations.** Renaming something in `names` or adding a Developer Field no longer updates it, so make the same change in your model.
 - **Extra required columns** need a database default or a [Developer Field](./schema.md), because fasti's inserts fill only the columns it knows.
 - **The Status `CHECK`.** When you add a Status or flip its `blocking`, edit the two lists in the `CHECK`: blocking stored values first, then the rest. That changes the contract, so `migration plan` writes a migration, and you can add [`backstopStep(schema)`](#the-backstop-on-prisma) to it. Without that `CHECK`, or if you leave it as it was, Prisma may have nothing to plan, and you must update the backstop yourself.
-- **Your own exclusion constraints.** `backstopStep` drops every exclusion constraint on the Booking table whose name ends in `_no_overlap`, yours included. Rename one you want to keep.
+- **Your own exclusion constraints.** `backstopStep` keeps them, whatever their names. Only `<booking table>_no_overlap` is reserved for fasti's.
 
 If you keep your own model of every table, you can stop calling `prismaSchema`. Remove the old `fasti.prisma` from the contract glob or rewrite it once with every table in `omit` so only the header remains. Otherwise Prisma still reads the old models and rejects the duplicate tables.
 
@@ -333,11 +333,59 @@ Prisma can't express `EXCLUDE` either, and it refuses a migration that doesn't c
 
 3. Re-emit it with `node migrations/app/<dir>/migration.ts` (or `bun migrations/app/<dir>/migration.ts`), then run `prisma db migrate`.
 
-Do this in the migration that creates the Booking table. Do it again in any later migration that touches the Booking table: renaming it, its columns or a Status, or adding, removing or flipping a blocking Status. With fasti's generated Booking model, each of these changes the contract, so `migration plan` always writes a migration for it. With [your own model](#keep-your-own-model), that depends on its `CHECK`. The step replaces the old constraint, even under an old name, and does nothing when the constraint is already right.
+Do this in the migration that creates the Booking table. Do it again in any later migration that touches the Booking table: renaming it, its columns or a Status, or adding, removing or flipping a blocking Status. With fasti's generated Booking model, each of these changes the contract, so `migration plan` always writes a migration for it. With [your own model](#keep-your-own-model), that depends on its `CHECK`. The step replaces fasti's old constraint, even under an old name, and does nothing when the constraint is already right. It leaves your own constraints alone.
 
 - Run each `migration.ts` once, right after planning. Running an old one again rebuilds its backstop from today's schema.
 - If your schema's imports use `.js` specifiers, re-emit with `npx tsx migrations/app/<dir>/migration.ts`: plain `node` can't resolve them. Bun can, so `bun` works either way.
 - `prisma db update` and `db init` don't run migrations, so the databases they build have no backstop, or an old one. fasti's lock still keeps its own writes apart.
+
+#### Constraints `backstopStep` refuses to touch
+
+`backstopStep` marks its constraint with a comment, `fasti backstop: <the SQL that added it>`, and only ever drops a constraint that has one. Without that comment, a constraint isn't fasti's, whatever its name. That includes one you added with `backstopSql`. The migration fails, with every constraint still in place, when:
+
+- **something else already has the name `<booking table>_no_overlap`**, such as a backstop you added with `backstopSql`, or
+- **two constraints on the Booking table have fasti's comment.** Remove the comment from the one that isn't fasti's: `COMMENT ON CONSTRAINT <name> ON <table> IS NULL`.
+
+To see what is there:
+
+```sql
+SELECT conname, pg_get_constraintdef(oid), obj_description(oid, 'pg_constraint')
+FROM pg_constraint
+WHERE conrelid = to_regclass('"booking"') AND contype = 'x'; -- your Booking table, in double quotes
+```
+
+**To replace a backstop without the comment**, first check that its definition really is fasti's: your Resource column `WITH =`, `tstzrange(<start>, <end>, '[)') WITH &&`, and a `WHERE` that lists blocking Statuses. Then drop it by name in the same migration, just before the step. Prisma runs the migration in one transaction, so if it fails, the old constraint stays:
+
+```typescript
+import { rawSql } from "@prisma/orm-postgres/migration";
+
+// In `operations`, after the planned steps:
+rawSql({
+  id: "drop-old-backstop",
+  label: "Drop the backstop added by hand",
+  operationClass: "widening",
+  target: { id: "postgres" },
+  precheck: [],
+  execute: [
+    {
+      description: "Drop booking_no_overlap",
+      sql: 'alter table "booking" drop constraint if exists "booking_no_overlap"',
+    },
+  ],
+  postcheck: [],
+}),
+backstopStep(schema),
+```
+
+Do the same if you renamed the table and the old backstop, without the comment, is still there under the old name. The step can't tell it from one of yours, so it keeps it and adds the new one next to it.
+
+#### Migrations written with fasti 0.10 or 0.11
+
+In those versions, `backstopStep` dropped **every** exclusion constraint on the Booking table whose name ended in `_no_overlap`, yours included, and the migration still succeeded. Upgrading fasti doesn't change migrations already written, and doesn't bring back a dropped constraint. If you have such a constraint of your own:
+
+1. **Check each database that ran one:** run the query above and compare the result with the constraints you expect.
+2. **Look for migrations still to run:** in the `ops.json` next to each `migration.ts`, an old step is described as `Drop every earlier backstop`. If no database has run it and no later migration touches the Booking table, emit it again with the new version. Otherwise leave it as it is, since running the file again rebuilds its backstop from today's schema, and put your constraint back afterwards, as in step 3. Never edit a migration a database has applied.
+3. **To put your constraint back**, first look for rows that overlap: Postgres refuses to add it while there are any. Then use a `rawSql` operation like the one above, in the next migration Prisma plans for a contract change. Give it two statements, `alter table … drop constraint if exists …` and then your `alter table … add constraint …`, so it also works on databases that still have the constraint, and on new ones that run every migration from the start. If you can't wait for the next migration, run the same two statements on the database yourself in one transaction, and still add the operation later.
 
 ## Rules finer than a microsecond
 
