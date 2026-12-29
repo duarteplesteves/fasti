@@ -1,8 +1,14 @@
-import { setTimeout as sleep } from "node:timers/promises";
-
 import { Effect } from "effect";
 import { Client, Pool } from "pg";
-import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { Adapter } from "../adapter/contract.js";
 import { LOCK_NAMESPACE, hasSqlState } from "../adapter/postgres-lock.js";
@@ -48,22 +54,18 @@ export interface LockTimeoutParams<Tx> {
   readonly raise: (tx: Tx, code: "40001" | "55P03") => Promise<void>;
 }
 
-/** Resolve once `sessions` sessions wait for an advisory lock in this database. */
-export async function untilWaiting(pool: Pool, sessions = 1): Promise<void> {
-  for (;;) {
-    // oxlint-disable-next-line no-await-in-loop -- polls until the other session waits; the test's own timeout bounds it.
+const coordination = { interval: 5, timeout: 5000 };
+
+/** Fail promptly if the competing Action never reaches the advisory lock. */
+export async function untilWaiting(pool: Pool): Promise<void> {
+  await vi.waitFor(async () => {
     const { rowCount } = await pool.query(
       `select 1 from pg_locks where locktype = 'advisory' and not granted
        and database = (select oid from pg_database where datname = current_database())`
     );
 
-    if ((rowCount ?? 0) >= sessions) {
-      return;
-    }
-
-    // oxlint-disable-next-line no-await-in-loop -- as above.
-    await sleep(5);
-  }
+    expect(rowCount, "expected an advisory lock waiter").toBeGreaterThan(0);
+  }, coordination);
 }
 
 /** Take the Resource Lock of `id` on a connection of its own. Returns its release. */
@@ -131,7 +133,7 @@ export function lockTimeoutSuite<Tx>({
     });
 
     afterEach(async () => {
-      for (const cleanup of cleanups.toReversed()) {
+      for (const cleanup of cleanups) {
         // oxlint-disable-next-line no-await-in-loop -- holders are released before their pools end.
         await cleanup();
       }
@@ -152,7 +154,7 @@ export function lockTimeoutSuite<Tx>({
         }
       }
 
-      cleanups.push(once);
+      cleanups.unshift(once);
 
       return once;
     }
@@ -376,14 +378,14 @@ export function lockTimeoutSuite<Tx>({
     });
 
     it("gets the lock when the other Adapter's unit ends in time, then sees what it saved", async () => {
-      const entered = Promise.withResolvers<undefined>();
+      let entered = false;
       const finish = Promise.withResolvers<undefined>();
 
       const first = createScheduler({ adapter: makeOther(admin), schema }).book(
         {
           ...slot,
           also: async () => {
-            entered.resolve(undefined);
+            entered = true;
             await finish.promise;
 
             return { ok: true, value: {} };
@@ -392,24 +394,34 @@ export function lockTimeoutSuite<Tx>({
         }
       );
 
-      await entered.promise;
+      const pending: Promise<unknown>[] = [first];
 
-      const { pool } = session();
+      try {
+        await vi.waitFor(() => {
+          expect(entered, "expected the holder to enter also").toBe(true);
+        }, coordination);
 
-      const second = createScheduler({
-        adapter: makeAdapter(pool, { resourceLockTimeoutMs: LONG_MS }),
-        schema,
-      }).book({ ...slot, relax });
+        const { pool } = session();
 
-      await untilWaiting(admin);
-      finish.resolve(undefined);
+        const second = createScheduler({
+          adapter: makeAdapter(pool, { resourceLockTimeoutMs: LONG_MS }),
+          schema,
+        }).book({ ...slot, relax });
 
-      const { id } = unwrap(await first);
+        pending.push(second);
+        await untilWaiting(admin);
+        finish.resolve(undefined);
 
-      await expect(second).resolves.toMatchObject({
-        error: { _tag: "SlotConflict", conflicts: [{ id }] },
-        ok: false,
-      });
+        const { id } = unwrap(await first);
+
+        await expect(second).resolves.toMatchObject({
+          error: { _tag: "SlotConflict", conflicts: [{ id }] },
+          ok: false,
+        });
+      } finally {
+        finish.resolve(undefined);
+        await Promise.allSettled(pending);
+      }
     });
 
     it("restores the real setting even when a temporary table shadows pg_settings", async () => {
