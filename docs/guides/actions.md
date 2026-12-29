@@ -36,6 +36,9 @@ switch (result.error._tag) {
   case "PolicyViolation": // { violations: [{ policy, detail }] }
     return Response.json(result.error, { status: 409 });
   case "AdapterError": // an Error, with your driver's error as `cause`
+    if (result.error.reason === "ResourceLockTimeout") {
+      return new Response(null, { status: 503 }); // not a conflict
+    }
     console.error(result.error);
     return new Response(null, { status: 500 });
 }
@@ -50,7 +53,7 @@ switch (result.error._tag) {
 | `StatusMismatch`        | The Booking isn't in the Status the call needs            | `id`, and the stored `status`                    |
 | `TransitionNotDeclared` | `cancel` from a Status that can't be cancelled            | `id`, `from`, `to`                               |
 | `Vetoed`                | Your `also` refused                                       | `reason`: what it returned                       |
-| `AdapterError`          | The database failed                                       | `cause`: your driver's error                     |
+| `AdapterError`          | The database failed                                       | `cause`: your driver's error, and a `reason`     |
 
 All but `AdapterError` are plain objects with no `message`, safe to send to a client as JSON: a `SlotConflict` carries ids and times, never Developer Fields ([ADR 010](../adr/010-action-results-and-two-forms.md)).
 
@@ -63,6 +66,16 @@ import type { BookingId } from "@fastijs/scheduler/core";
 
 await scheduler.cancel({ id: request.params.id as BookingId });
 ```
+
+### When the Resource Lock times out
+
+An `AdapterError`'s `reason` is `"ResourceLockTimeout"` when a write gave up waiting for other writes on the same Resource, and `"Unknown"` for everything else. It happens only on Postgres, when you set [`resourceLockTimeoutMs`](./databases.md#waiting-for-the-lock) or your database has a `lock_timeout`.
+
+- **It isn't a conflict.** The time may well be free: fasti never got to look. Don't show it as taken.
+- **Nothing ran and nothing was saved** by that attempt: no Policy, `also` or Hook. The exception is your own: an Effect-native Policy whose `load` fails with an `AdapterError` from another call passes it on as it is.
+- **fasti doesn't retry it.** Whether to is up to you. `book` isn't idempotent: if you retry after other failures too, such as a lost connection, the first call may have been saved, so make sure a repeat can't book twice.
+- **`"Unknown"` can still be a wait for the lock.** When another deadline ends the wait first, such as Prisma's transaction timeout, fasti can't tell why, and neither can you from the elapsed time, a low `callbackCount` or a missing `transactionEntry` [event](#diagnostics).
+- **Don't send the error to a client.** Its `cause` can hold SQL and ids. Send your own message.
 
 ## `findSlots`
 
@@ -267,7 +280,7 @@ Every event has the `action` (`"book"`, `"blocks.create"`), a `phase` and an `ou
 
 Reading them:
 
-- **A high `firstEntryMs`** is time spent before the transaction could start: waiting for the Resource Lock, a pooled connection or the database. fasti can't tell which.
+- **A high `firstEntryMs`** is time spent before the transaction could start: waiting for the Resource Lock, a pooled connection or the database. fasti can't tell which. A write that fails with [`ResourceLockTimeout`](#when-the-resource-lock-times-out) still reports only `failed` here: the `reason` is on the Action's result.
 - **`callbackCount` above 1** means the Adapter reran the transaction, e.g. after a deadlock.
 - **`rowChanged`** means an outside write changed the Booking or Block first. fasti reads it again and starts over, up to 3 times; `rowAttempt` numbers these, from 1. Only `reschedule`, `cancel`, `transition`, `blocks.update` and `blocks.delete` carry it.
 - **`noOp`** means there was nothing to change: a repeat `cancel`, or a Plugin's [`NoOp`](./plugins.md#actions).

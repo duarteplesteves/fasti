@@ -13,3 +13,5 @@ export { prismaSchema } from "./prisma-schema.js";
 export type { PrismaSchemaOptions } from "./prisma-schema.js";
 
 export { prismaAdapter } from "./prisma-adapter.js";
+
+export type { PostgresAdapterOptions } from "../adapter/postgres-lock.js";

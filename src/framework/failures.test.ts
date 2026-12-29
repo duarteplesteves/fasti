@@ -1,9 +1,11 @@
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, expectTypeOf, it } from "vitest";
 
 import { defineAdapter } from "../adapter/contract.js";
 import type { Adapter, LockedAdapter } from "../adapter/contract.js";
+import { markLockTimeout } from "../adapter/lock-timeout.js";
 import type { BookingId } from "../core/types.js";
-import { createScheduler } from "../index.js";
+import { AdapterError, createScheduler } from "../index.js";
+import type { AdapterErrorReason } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import {
   uuidIdResources,
@@ -156,6 +158,80 @@ const locking = ["availability.set", "book", "cancel"] as const;
 
 /** Every Action. */
 const allActions = [...locking, "availability.get", "findSlots"] as const;
+
+describe("an AdapterError's reason", () => {
+  const marked = markLockTimeout(new Error("lock timeout"));
+
+  it("is Unknown unless given, and narrows by type", () => {
+    const error = new AdapterError(boom);
+
+    expect(error.reason).toBe("Unknown");
+
+    expectTypeOf(error.reason).toEqualTypeOf<AdapterErrorReason>();
+    expectTypeOf<AdapterErrorReason>().toEqualTypeOf<
+      "ResourceLockTimeout" | "Unknown"
+    >();
+  });
+
+  it.each([
+    { error: marked, reason: "ResourceLockTimeout" },
+    { error: new Error("wrapped", { cause: marked }), reason: "Unknown" },
+    {
+      error: Object.assign(new Error("x"), { code: "55P03" }),
+      reason: "Unknown",
+    },
+  ])(
+    "is $reason when the lock rejects with $error",
+    async ({ error, reason }) => {
+      const { adapter } = await seeded();
+
+      const broken = defineAdapter<undefined, "records">((s) => ({
+        ...adapter(s),
+        withResourceLock: async () => await Promise.reject(error),
+      }));
+
+      await expect(actions.book(broken)).resolves.toMatchObject({
+        error: { _tag: "AdapterError", cause: error, reason },
+        ok: false,
+      });
+    }
+  );
+
+  it("is Unknown for a marked error from a read, and `also` throwing one still rejects", async () => {
+    const { adapter } = await seeded();
+
+    const broken = defineAdapter<undefined, "records">((s) => {
+      const raw = adapter(s);
+
+      return {
+        ...raw,
+        withResourceLock: async (id, work) =>
+          await raw.withResourceLock(
+            id,
+            async (locked) =>
+              await work({
+                ...locked,
+                listBookings: async () => await Promise.reject(marked),
+              })
+          ),
+      };
+    });
+
+    await expect(actions.book(broken)).resolves.toMatchObject({
+      error: { cause: marked, reason: "Unknown" },
+      ok: false,
+    });
+    await expect(
+      createScheduler({ policies: [], adapter, schema }).book({
+        ...freeSlot,
+        also: () => {
+          throw marked;
+        },
+        resourceId: room,
+      })
+    ).rejects.toBe(marked);
+  });
+});
 
 describe("failure handling", () => {
   describe.each([

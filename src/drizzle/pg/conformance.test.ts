@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { count, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { AnyPgTable } from "drizzle-orm/pg-core";
 import { integer, pgTable, uuid } from "drizzle-orm/pg-core";
@@ -14,6 +15,7 @@ import {
   beforeEach,
   describe,
   expect,
+  expectTypeOf,
   it,
   vi,
 } from "vitest";
@@ -41,6 +43,7 @@ import {
   uuidIdResources,
   uuidIdSchema,
 } from "../../test-utils/conformance-schemas.js";
+import { lockTimeoutSuite } from "../../test-utils/lock-timeout-suite.js";
 import { postgresUrl, testDatabase } from "../../test-utils/postgres.js";
 import type { TestDatabase } from "../../test-utils/postgres.js";
 import { issuePaths, unwrap } from "../../test-utils/results.js";
@@ -281,6 +284,32 @@ describe.skipIf(url === undefined)("drizzleAdapter on Postgres", () => {
     [tables.recordsRule, tables.conformanceTimed, tables.conformanceUntimed],
     recordsResources
   );
+
+  lockTimeoutSuite<Tx>({
+    lockTimeoutIn: async (tx) => {
+      const { rows } = await tx.execute<{ lock_timeout: string }>(
+        sql`show lock_timeout`
+      );
+
+      return rows[0]?.lock_timeout ?? "";
+    },
+    makeAdapter: (pool, options) =>
+      drizzleAdapter(drizzle({ client: pool }), options),
+    makeOther: (pool) => drizzleAdapter(drizzle({ client: pool })),
+    raise: async (tx, code) => {
+      await tx.execute(raise(code));
+    },
+    url: () => database.url,
+  });
+
+  it("infers the same `tx` with options as without, and takes only a number", () => {
+    expectTypeOf(
+      drizzleAdapter(database.db, { resourceLockTimeoutMs: 1 })
+    ).toEqualTypeOf(drizzleAdapter(database.db));
+    expectTypeOf<
+      NonNullable<Parameters<typeof drizzleAdapter>[1]>
+    >().toEqualTypeOf<{ readonly resourceLockTimeoutMs?: number }>();
+  });
 
   describe("on a database whose default isolation is repeatable read", () => {
     let strict: TestDatabase;

@@ -78,6 +78,8 @@ export async function freshDatabase(url: string): Promise<FreshDatabase> {
 
 /** A fresh database for one test file. */
 export interface TestDatabase {
+  /** The database's own URL. */
+  readonly url: string;
   readonly db: NodePgDatabase;
   /** Close the pool and drop the database. */
   readonly drop: () => Promise<void>;
@@ -88,7 +90,7 @@ export async function testDatabase(
   url: string,
   tables: Parameters<typeof pushSchema>[0]
 ): Promise<TestDatabase> {
-  const { drop, pool } = await freshDatabase(url);
+  const { drop, pool, url: dbUrl } = await freshDatabase(url);
   const db = drizzle({ client: pool });
 
   try {
@@ -101,5 +103,5 @@ export async function testDatabase(
     throw error;
   }
 
-  return { db, drop };
+  return { db, drop, url: dbUrl };
 }

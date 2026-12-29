@@ -81,3 +81,12 @@ This removes the cost in the Consequences above: a new entity no longer widens t
 - **Why.** The advisory lock is only correct at `READ COMMITTED`. At `REPEATABLE READ`, Postgres takes the transaction's snapshot at its first statement, the lock statement, before it waits. Once the lock is granted, the reads still miss the Booking or Block the previous holder committed, so a Resource can be double-booked.
 - **What.** Both Postgres Adapters set the level on every unit of work, whatever the database's or role's default is. There is no option to choose another. Any new Postgres Adapter must set it too.
 - **The cost.** An app defaulting to `SERIALIZABLE` gets `READ COMMITTED` inside units, `also` and in-transaction Hooks included.
+
+## Amendment (2026-12-29): the wait for the Postgres lock can be limited (#325)
+
+- **A typed reason.** Both Postgres Adapters recognise SQLSTATE `55P03` on the advisory lock statement alone, and mark that rejection for the Framework, which reports `reason: "ResourceLockTimeout"` (ADR 010's amendment of the same day). The same code from any later statement isn't marked, and neither is `57014` or an ORM's own deadline: they don't prove that the lock was the cause. The Framework never reads a SQLSTATE. The mark is internal, and custom Adapters need no change.
+- **An optional limit.** `resourceLockTimeoutMs` limits each wait for the lock. There is no default, and without it no extra SQL runs.
+- **One exception to "the lock comes first".** With the option, the unit first lowers its own `lock_timeout`, for the transaction only, to the shorter of the limit and the database's setting. Then it takes the lock, and restores the previous value before any locked work. `SET LOCAL` alone would last for the rest of the transaction and limit the developer's own locks. Nothing else may run before the lock. At `READ COMMITTED` the extra statement doesn't fix the snapshot that later reads use.
+- **It fails closed.** If setting or restoring the value fails, the unit rolls back and `work` never runs.
+- **Not retried.** A lock timeout isn't a transient error: rerunning would multiply the wait the developer limited.
+- **Rejected: a JavaScript timer.** It would leave the statement waiting in the database after the caller got its answer, and could race a write.

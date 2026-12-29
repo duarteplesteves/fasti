@@ -48,17 +48,30 @@ export interface StatusMismatch<St extends string = string> {
   readonly status: St;
 }
 
+/** Why an {@link AdapterError} happened: the Resource Lock was confirmed not acquired in time, or anything else. */
+export type AdapterErrorReason = "ResourceLockTimeout" | "Unknown";
+
 /** The Adapter or its database failed. `cause` is the original rejection. A plain `Error`, so no Effect import is needed. */
 export class AdapterError extends Error {
   readonly _tag = "AdapterError" as const;
   override readonly name = "AdapterError";
   override readonly cause: unknown;
+  /** `"ResourceLockTimeout"`: another write held the Resource, so nothing ran and nothing was saved. It doesn't say the time is taken. */
+  readonly reason: AdapterErrorReason;
 
   /** Wrap the Adapter's rejection. */
-  constructor(cause: unknown) {
+  constructor(cause: unknown, reason: AdapterErrorReason = "Unknown") {
     super("The Adapter failed.", { cause });
     this.cause = cause;
+    this.reason = reason;
   }
+}
+
+/** An {@link AdapterError} by its structure, which one from a fasti version without `reason` has too. */
+export interface AdapterErrorLike extends Error {
+  readonly _tag: "AdapterError";
+  readonly name: "AdapterError";
+  readonly cause: unknown;
 }
 
 /**
@@ -66,7 +79,7 @@ export class AdapterError extends Error {
  *
  * @returns Whether a typed failure carries the Adapter's original rejection.
  */
-export function isAdapterError(failure: unknown): failure is AdapterError {
+export function isAdapterError(failure: unknown): failure is AdapterErrorLike {
   return (
     typeof failure === "object" &&
     failure !== null &&
@@ -79,6 +92,27 @@ export function isAdapterError(failure: unknown): failure is AdapterError {
     "cause" in failure &&
     (!("stack" in failure) || typeof failure.stack === "string")
   );
+}
+
+/**
+ * Whether it has a `reason` this version knows.
+ *
+ * @returns `false` for one from a version without `reason`, or with one unknown here.
+ */
+function hasKnownReason(failure: AdapterErrorLike): failure is AdapterError {
+  return (
+    "reason" in failure &&
+    (failure.reason === "ResourceLockTimeout" || failure.reason === "Unknown")
+  );
+}
+
+/**
+ * `failure` as this version's AdapterError: itself, or, without a known `reason`, a new one of reason `"Unknown"` with its `cause`.
+ *
+ * @returns The AdapterError.
+ */
+export function toAdapterError(failure: AdapterErrorLike): AdapterError {
+  return hasKnownReason(failure) ? failure : new AdapterError(failure.cause);
 }
 
 /** The developer's `also` refused; everything rolled back. */

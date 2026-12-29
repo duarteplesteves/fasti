@@ -10,7 +10,16 @@ import type {
   RecordWrites,
   SchemaAdapter,
 } from "../../adapter/contract.js";
-import { LOCK_NAMESPACE, isPgTransient } from "../../adapter/postgres-lock.js";
+import {
+  LOCK_NAMESPACE,
+  acquireResourceLock,
+  isPgTransient,
+  parseLockTimeout,
+} from "../../adapter/postgres-lock.js";
+import type {
+  LockStatements,
+  PostgresAdapterOptions,
+} from "../../adapter/postgres-lock.js";
 import { retryTransient } from "../../adapter/retry.js";
 import { noOverlapConstraint } from "../../schema/backstop-sql.js";
 import type { AnySchema } from "../../schema/define-schema.js";
@@ -115,8 +124,48 @@ async function compareAndSet(
   return updated.length === 1;
 }
 
+/** The Resource Lock statements on this transaction. */
+function lockStatements(
+  tx: AnyPgDatabase,
+  id: string,
+  uuidIds: boolean
+): LockStatements {
+  return {
+    limitWait: async (ms) =>
+      await query("withResourceLock", async () => {
+        // The new value is computed from `setting`, so the old one is read first.
+        const [row] = await tx
+          .select({
+            previous: sql<string>`setting`,
+            applied: sql<string>`set_config('lock_timeout', least(nullif(setting::int4, 0), ${ms}::int4)::text, true)`,
+          })
+          .from(sql`pg_catalog.pg_settings`)
+          .where(sql`name = 'lock_timeout'`);
+
+        return row;
+      }),
+    lock: async () => {
+      await query("withResourceLock", async () => {
+        // A uuid hashes in Postgres's spelling: `A0EE…` and `a0ee…` are one Resource, so one lock.
+        const key = uuidIds ? sql`(${id}::uuid)::text` : sql`${id}::text`;
+
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int4, hashtext(${key}))`
+        );
+      });
+    },
+    restoreWait: async (previous) => {
+      await query("withResourceLock", async () => {
+        await tx.execute(
+          sql`select set_config('lock_timeout', ${previous}::text, true)`
+        );
+      });
+    },
+  };
+}
+
 /** Params of {@link createDrizzleAdapter}. */
-export interface CreateDrizzleAdapterParams {
+export interface CreateDrizzleAdapterParams extends PostgresAdapterOptions {
   /** `false` skips the Resource Lock: only for the negative control, never exported publicly. */
   readonly lock: boolean;
 }
@@ -268,8 +317,10 @@ function recordWrites<S extends AnySchema>(
  */
 export function createDrizzleAdapter<DB extends AnyPgDatabase>(
   db: DB,
-  { lock }: CreateDrizzleAdapterParams
+  { lock, ...options }: CreateDrizzleAdapterParams
 ): Adapter<TxOf<DB>, "records"> {
+  const lockTimeoutMs = parseLockTimeout(options);
+
   return defineAdapter(
     <S extends AnySchema>(schema: S): SchemaAdapter<S, TxOf<DB>, "records"> => {
       const table = bookingTable(schema);
@@ -308,16 +359,10 @@ export function createDrizzleAdapter<DB extends AnyPgDatabase>(
             async (tx) => {
               if (lock) {
                 // The Resource Lock (I2): held until COMMIT or ROLLBACK, so the transaction ending releases it.
-                await query("withResourceLock", async () => {
-                  // A uuid hashes in Postgres's spelling: `A0EE…` and `a0ee…` are one Resource, so one lock.
-                  const key = uuidIds
-                    ? sql`(${String(lockedId)}::uuid)::text`
-                    : sql`${String(lockedId)}::text`;
-
-                  await tx.execute(
-                    sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int4, hashtext(${key}))`
-                  );
-                });
+                await acquireResourceLock(
+                  lockTimeoutMs,
+                  lockStatements(tx, String(lockedId), uuidIds)
+                );
               }
 
               /**
@@ -419,10 +464,12 @@ export function createDrizzleAdapter<DB extends AnyPgDatabase>(
  * and {@link recordTables} if its Plugins declare tables (`availability()`'s and `blocks()`'s among them).
  * `tx` is Drizzle's own transaction, for your writes in the same unit of work.
  *
+ * @param options - `resourceLockTimeoutMs` limits the wait for the Resource Lock; an invalid one throws a `RangeError`.
  * @returns The Adapter, to pass in `createScheduler`'s `adapter`.
  */
 export function drizzleAdapter<DB extends AnyPgDatabase>(
-  db: DB
+  db: DB,
+  options: PostgresAdapterOptions = {}
 ): Adapter<TxOf<DB>, "records"> {
-  return createDrizzleAdapter(db, { lock: true });
+  return createDrizzleAdapter(db, { ...options, lock: true });
 }

@@ -26,6 +26,20 @@ await Effect.runPromise(program.pipe(Effect.provide(AppScheduler.layer({ adapter
 
 Expected failures go to the error channel, tagged for `Effect.catchTag`. A bug in fasti dies.
 
+An `AdapterError` has the same `reason` as in the plain form, so you can tell [a Resource Lock timeout](./actions.md#when-the-resource-lock-times-out) from other database failures:
+
+```typescript
+const adapter = drizzleAdapter(db, { resourceLockTimeoutMs: 2000 }); // or prismaAdapter
+
+const booked = scheduler.book(params).pipe(
+  Effect.catchTag("AdapterError", (error) =>
+    error.reason === "ResourceLockTimeout" ? Effect.fail(new LockTimedOut()) : Effect.fail(error)
+  ),
+);
+```
+
+`LockTimedOut` is your own error. fasti doesn't retry a lock timeout, and `book` isn't idempotent, so think before adding `Effect.retry`.
+
 ## Install
 
 Declare Effect in the package that imports it. In a monorepo, that is the app's own `package.json`, not only the root's:

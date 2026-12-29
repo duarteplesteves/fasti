@@ -11,6 +11,7 @@ import {
   beforeEach,
   describe,
   expect,
+  expectTypeOf,
   it,
   vi,
 } from "vitest";
@@ -32,9 +33,15 @@ import {
   uuidIdResources,
   uuidIdSchema,
 } from "../test-utils/conformance-schemas.js";
+import {
+  holdLock,
+  lockTimeoutSuite,
+  untilWaiting,
+} from "../test-utils/lock-timeout-suite.js";
 import { postgresUrl } from "../test-utils/postgres.js";
 import {
   DATE,
+  prismaOn,
   prismaTestDatabase,
   pslContract,
   requiredCapabilities,
@@ -328,16 +335,26 @@ async function dropBackstop(schema: AnySchema): Promise<void> {
 }
 
 /** A unit statement that raises `code` from the database. */
-function raise(tx: Tx, code: "40001" | "P0001") {
-  return code === "40001"
-    ? tx.raw
-        .sql`do $$ begin raise exception 'test' using errcode = '40001'; end $$`
-        .affectedCount()
-        .build()
-    : tx.raw
-        .sql`do $$ begin raise exception 'test' using errcode = 'P0001'; end $$`
-        .affectedCount()
-        .build();
+function raise(tx: Tx, code: "40001" | "55P03" | "P0001") {
+  // `do` takes no parameters, so each code is its own statement.
+  const statements = {
+    "40001": tx.raw
+      .sql`do $$ begin raise exception 'test' using errcode = '40001'; end $$`,
+    "55P03": tx.raw
+      .sql`do $$ begin raise exception 'test' using errcode = '55P03'; end $$`,
+    P0001: tx.raw
+      .sql`do $$ begin raise exception 'test' using errcode = 'P0001'; end $$`,
+  };
+
+  return statements[code].affectedCount().build();
+}
+
+/** A scheduler on a client whose transactions may run for 200 ms. */
+function hurried() {
+  return createScheduler({
+    adapter: prismaAdapter(prismaOn(contract, database.pool, 200)),
+    schema: uuidIdSchema,
+  });
 }
 
 /** A rule open on UTC Mondays from `start` to `end`. */
@@ -950,7 +967,88 @@ describe.skipIf(url === undefined).each(sources)(
       await database?.drop();
     });
 
-    // The rest of the file holds no contract source-specific behaviour: these two run on the TypeScript one only.
+    // The rest of the file holds no contract source-specific behaviour: it runs on the TypeScript one only.
+    describe.runIf(name === "TypeScript")("the Resource Lock's limits", () => {
+      lockTimeoutSuite<Tx>({
+        lockTimeoutIn: async (tx) => {
+          const [setting] = await tx.query(
+            tx.raw.sql`select current_setting('lock_timeout') as value`
+              .returnsRow({ value: "pg/text@1" })
+              .build()
+          );
+
+          return setting?.value ?? "";
+        },
+        makeAdapter: (pool, options) =>
+          prismaAdapter(prismaOn(contract, pool), options),
+        makeOther: (pool) => drizzleAdapter(drizzle({ client: pool })),
+        raise: async (tx, code) => {
+          await tx.execute(raise(tx, code));
+        },
+        url: () => database.url,
+      });
+
+      it("infers the same `tx` with options as without, and takes only a number", () => {
+        expectTypeOf(
+          prismaAdapter(database.db, { resourceLockTimeoutMs: 1 })
+        ).toEqualTypeOf(prismaAdapter(database.db));
+        expectTypeOf<
+          NonNullable<Parameters<typeof prismaAdapter>[1]>
+        >().toEqualTypeOf<{ readonly resourceLockTimeoutMs?: number }>();
+      });
+
+      describe("Prisma's own transaction deadline is Unknown", () => {
+        const [resourceId] = uuidIdResources;
+
+        const params = {
+          end: at(10),
+          relax: ["availability"],
+          resourceId,
+          start: at(9),
+        } as const;
+
+        const timedOut = {
+          error: {
+            _tag: "AdapterError",
+            cause: { code: "RUNTIME.TRANSACTION_TIMEOUT" },
+            reason: "Unknown",
+          },
+          ok: false,
+        };
+
+        beforeEach(async () => {
+          await truncate(uuidIdSchema);
+        });
+
+        it("while waiting for the lock", async () => {
+          const release = await holdLock(database.url, resourceId);
+
+          try {
+            const attempt = hurried().book(params);
+
+            await untilWaiting(database.pool);
+
+            await expect(attempt).resolves.toMatchObject(timedOut);
+          } finally {
+            await release();
+          }
+        });
+
+        it("while running `also`, with no contention", async () => {
+          await expect(
+            hurried().book({
+              ...params,
+              also: async () => {
+                await sleep(600);
+
+                return { ok: true, value: {} };
+              },
+            })
+          ).resolves.toMatchObject(timedOut);
+        });
+      });
+    });
+
     describe.runIf(name === "TypeScript")(
       "on a database whose default isolation is repeatable read",
       () => {

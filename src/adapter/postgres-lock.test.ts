@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { isPgTransient } from "./postgres-lock.js";
+import { isLockTimeout } from "./lock-timeout.js";
+import {
+  acquireResourceLock,
+  isPgTransient,
+  parseLockTimeout,
+} from "./postgres-lock.js";
 
 describe(isPgTransient, () => {
   it.each([
@@ -38,4 +43,66 @@ describe(isPgTransient, () => {
 
     expect(isPgTransient(error)).toBeFalsy();
   });
+});
+
+describe(acquireResourceLock, () => {
+  const timeout = parseLockTimeout({ resourceLockTimeoutMs: 100 });
+
+  it.each([
+    { failure: "setup", expected: ["setup"] },
+    { failure: "lock", expected: ["setup", "lock"] },
+    { failure: "restore", expected: ["setup", "lock", "restore"] },
+  ])(
+    "stops at a failed $failure and marks only the lock statement",
+    async ({ failure, expected }) => {
+      const error = Object.assign(new Error("timeout"), { code: "55P03" });
+      const steps: string[] = [];
+
+      async function step(name: string): Promise<void> {
+        steps.push(name);
+
+        if (failure === name) {
+          throw error;
+        }
+
+        await Promise.resolve();
+      }
+
+      await expect(
+        acquireResourceLock(timeout, {
+          limitWait: async () => {
+            await step("setup");
+
+            return { previous: "65" };
+          },
+          lock: async () => {
+            await step("lock");
+          },
+          restoreWait: async () => {
+            await step("restore");
+          },
+        })
+      ).rejects.toBe(error);
+
+      expect(steps).toStrictEqual(expected);
+      expect(isLockTimeout(error)).toBe(failure === "lock");
+    }
+  );
+});
+
+describe(parseLockTimeout, () => {
+  it.each([undefined, 1, 2000, 2_147_483_647])("takes %s", (ms) => {
+    expect(
+      parseLockTimeout(ms === undefined ? {} : { resourceLockTimeoutMs: ms })
+    ).toBe(ms);
+  });
+
+  it.each([0, -1, 0.5, Number.NaN, Infinity, 2_147_483_648])(
+    "refuses %s",
+    (resourceLockTimeoutMs) => {
+      expect(() => parseLockTimeout({ resourceLockTimeoutMs })).toThrow(
+        RangeError
+      );
+    }
+  );
 });

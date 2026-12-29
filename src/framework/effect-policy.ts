@@ -4,8 +4,12 @@ import type { ListBookingsQuery } from "../adapter/contract.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { Booking } from "./booking.js";
-import { isAdapterError } from "./errors.js";
-import type { AdapterError, PolicyLoadError } from "./errors.js";
+import { isAdapterError, toAdapterError } from "./errors.js";
+import type {
+  AdapterError,
+  AdapterErrorLike,
+  PolicyLoadError,
+} from "./errors.js";
 import { appPolicy } from "./policy-pass.js";
 import type { RunnablePolicy } from "./policy-pass.js";
 import { declarePolicy } from "./policy.js";
@@ -110,9 +114,9 @@ export type LoadErrorOf<P> = P extends {
     unknown
   >;
 }
-  ? [Exclude<LE, AdapterError>] extends [never]
+  ? [Exclude<LE, AdapterErrorLike>] extends [never]
     ? never
-    : PolicyLoadError<N, Exclude<LE, AdapterError>>
+    : PolicyLoadError<N, Exclude<LE, AdapterErrorLike>>
   : never;
 
 /**
@@ -250,7 +254,7 @@ export function buildPolicy<S extends AnySchema, LE, BE, R>(
       ).pipe(
         Effect.mapError((failure) =>
           isAdapterError(failure)
-            ? failure
+            ? toAdapterError(failure)
             : { _tag: "PolicyLoadError" as const, error: failure, policy: name }
         )
       ),
