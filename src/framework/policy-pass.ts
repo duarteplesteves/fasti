@@ -169,11 +169,11 @@ export function loadPolicies<S extends AnySchema>(
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the registry erases only which fields this loader takes.
     const args = withFields(ctx, fields) as LoadArgs<S> & ErasedFields;
 
-    return Effect.map(policy.load(reads, args), (data) => ({
-      data,
-      fields,
-      policy,
-    }));
+    const { load } = policy;
+
+    return Effect.flatMap(reads.ensureOpen, () =>
+      Effect.map(load(reads, args), (data) => ({ data, fields, policy }))
+    );
   });
 }
 

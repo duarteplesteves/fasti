@@ -113,6 +113,7 @@ A Transition's event has `action: "transition"`.
 
 - Within each kind, Plugins' Hooks run first, in Plugin order, then yours, in `hooks` order. Each in-transaction Hook sees the earlier ones' writes on `tx`.
 - A Hook runs only when something was saved: never on a veto, a typed failure such as `SlotConflict`, or a repeat `cancel`. A `blocks.update` that changes nothing still runs them. Reads run no Hooks.
+- When the database client ends the transaction on a deadline of its own, as [Prisma's does](./databases.md#when-prismas-transaction-times-out), no further Hook starts, in the transaction or after it. One already running isn't stopped: it runs until it settles, and its result is ignored.
 - Hooks run whether or not the call passed `also`, and add nothing to the Action's value or types.
 
 ## The `adapter` argument

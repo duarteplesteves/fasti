@@ -1,6 +1,7 @@
 import {
   Cause,
   Clock,
+  Deferred,
   Effect,
   Exit,
   Fiber,
@@ -189,7 +190,10 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
   ) => Effect.Effect<Outcome<V, C>, E>,
   also: EffectAlso<C, Tx, R> | undefined
 ): WriteEffect<V, E, R> {
-  const detached = Effect.gen(function* writeUnitObserved() {
+  // `callbacks` collects the fibers that run the Adapter's callback, one per attempt.
+  const observed = Effect.fnUntraced(function* writeUnitObserved(
+    callbacks: Set<Fiber.Fiber<unknown, unknown>>
+  ) {
     yield* ctx.admitWrite;
 
     const rowAttempt = yield* RowAttempt;
@@ -205,6 +209,8 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
 
     const unit = ctx.adapter.withResourceLock(site.resourceId, (locked) =>
       Effect.gen(function* writeUnitRun() {
+        callbacks.add(yield* Effect.fiber);
+
         // Read once, first: the work, `also` and the Hooks see the same `now`.
         const now = Temporal.Instant.fromEpochMilliseconds(
           yield* Clock.currentTimeMillis
@@ -236,6 +242,8 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
           } as const;
         }
 
+        yield* locked.ensureOpen;
+
         const value =
           also === undefined
             ? outcome.value
@@ -259,12 +267,12 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
         // Each Action's Done context is its `also` context without `tx`/`now`: with these, its HookEvent minus `tx`.
         const event = { ...outcome.context, action: site.action, now };
 
-        // A throw is a defect: it rolls the unit back, and the Action rejects with it.
+        // A throw is a defect: it rolls the unit back, and the Action rejects with it. `run` is called only once `ensureOpen` passes: a Plugin's Hook starts on the call.
         yield* pipe(
           applying,
           Effect.forEach((hook) =>
             hook.when === "inTransaction"
-              ? hook.run(event, locked)
+              ? Effect.flatMap(locked.ensureOpen, () => hook.run(event, locked))
               : Effect.void
           )
         );
@@ -317,10 +325,23 @@ export function writeUnit<S extends AnySchema, Tx, V, C extends object, E, R>(
     return value;
   });
 
-  return detached.pipe(
-    Effect.annotateLogs({ action: site.action }),
+  return Effect.gen(function* writeUnitDetached() {
+    const callbacks = new Set<Fiber.Fiber<unknown, unknown>>();
+
+    const result = yield* Deferred.make<
+      V | { readonly also: unknown },
+      E | Vetoed<unknown> | AdapterError
+    >();
+
     // Detached: interrupting the caller stops the wait, not the unit or its after-commit Hooks (ADR 017). Admitted on this fiber, so only its exit ends the admission.
-    Effect.forkDetach,
-    Effect.flatMap(Fiber.join)
-  );
+    yield* observed(callbacks).pipe(
+      Effect.annotateLogs({ action: site.action }),
+      Deferred.into(result),
+      // The caller has its answer. A callback the transaction ended without still uses the Hooks' services, so the admission lasts until it stops.
+      Effect.flatMap(() => Fiber.awaitAll(callbacks)),
+      Effect.forkDetach
+    );
+
+    return yield* Deferred.await(result);
+  });
 }

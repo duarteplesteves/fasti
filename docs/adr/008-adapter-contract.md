@@ -90,3 +90,9 @@ This removes the cost in the Consequences above: a new entity no longer widens t
 - **It fails closed.** If setting or restoring the value fails, the unit rolls back and `work` never runs.
 - **Not retried.** A lock timeout isn't a transient error: rerunning would multiply the wait the developer limited.
 - **Rejected: a JavaScript timer.** It would leave the statement waiting in the database after the caller got its answer, and could race a write.
+
+## Amendment (2026-12-29): a transaction can end before its work (#338)
+
+- **`withResourceLock` may reject while `work` still runs.** Prisma races the callback against its deadline and rejects without waiting for it. The Framework, not the Adapter, deals with what still runs (ADR 017's amendment of the same day).
+- **`expired`, optional on the locked handle**, says that the transaction has ended without `work`. The rejection alone comes too late: Prisma first throws its connection away, and a Hook could start in between. The Prisma Adapter reads it from `tx.invalidated`, which is public. An Adapter whose client always waits for `work` leaves it out.
+- **An Adapter never reruns `work` before the last run has settled.** Prisma's deadline isn't a transient error, so nothing retries it.

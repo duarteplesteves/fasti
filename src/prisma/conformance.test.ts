@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { defineContract } from "@prisma/orm-postgres/contract-builder";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { Context, Effect, Exit, Layer, Scope } from "effect";
 import {
   assert,
   afterAll,
@@ -18,7 +19,9 @@ import {
 
 import { defineAdapter } from "../adapter/contract.js";
 import { drizzleAdapter } from "../drizzle/pg/index.js";
+import { Scheduler, defineHook as defineNativeHook } from "../effect/index.js";
 import { createScheduler } from "../framework/create-scheduler.js";
+import { defineHook } from "../framework/hook.js";
 import { backstopSql, noOverlapConstraint } from "../schema/backstop-sql.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { physicalTable, tablesOf } from "../schema/table.js";
@@ -1077,6 +1080,139 @@ describe.skipIf(url === undefined).each(sources)(
             })
           ).resolves.toMatchObject(timedOut);
         });
+
+        it.each(["`also`", "a Hook"])(
+          "drains a callback still in %s before the Layer releases a Hook's resources",
+          async (stage) => {
+            const adapter = prismaAdapter(
+              // Long enough for the setup on a slow machine.
+              prismaOn(contract, database.pool, 1500)
+            );
+
+            const target = {
+              appliesTo: ["book"],
+              when: "inTransaction",
+            } as const;
+
+            const reached = Promise.withResolvers<undefined>();
+            const gate = Promise.withResolvers<undefined>();
+            const events: string[] = [];
+            let held = false;
+
+            /** Hold the first call of the stage under test. */
+            async function hold(current: string): Promise<void> {
+              if (current === stage && !held) {
+                held = true;
+                reached.resolve(undefined);
+                await gate.promise;
+              }
+
+              events.push(current);
+            }
+
+            class Live extends Scheduler<Live, typeof uuidIdSchema, Tx>()(
+              "test/PrismaDeadline"
+            ) {}
+
+            const layer = Live.layer({
+              adapter,
+              hooks: [
+                defineHook(uuidIdSchema, adapter, target, async () => {
+                  await hold("a Hook");
+                }),
+                defineNativeHook(
+                  uuidIdSchema,
+                  adapter,
+                  target,
+                  Effect.gen(function* makeOwner() {
+                    yield* Effect.addFinalizer(() =>
+                      Effect.sync(() => {
+                        events.push("released");
+                      })
+                    );
+
+                    return () =>
+                      Effect.sync(() => {
+                        events.push("next Hook");
+                      });
+                  })
+                ),
+                defineHook(
+                  uuidIdSchema,
+                  adapter,
+                  { appliesTo: ["book"], when: "afterCommit" },
+                  () => {
+                    events.push("after commit");
+                  }
+                ),
+              ],
+              schema: uuidIdSchema,
+            });
+
+            const scope = Scope.makeUnsafe();
+
+            const scheduler = await Effect.runPromise(
+              Effect.map(Layer.buildWithScope(layer, scope), (services) =>
+                Context.get(services, Live)
+              )
+            );
+
+            const requested = {
+              ...params,
+              also: () =>
+                Effect.promise(async () => {
+                  await hold("`also`");
+                }),
+            };
+
+            async function stored(): Promise<number | null> {
+              const { rowCount } = await database.pool.query(
+                `select 1 from "${uuidIdSchema.names.tables.booking}"`
+              );
+
+              return rowCount;
+            }
+
+            const before = stage === "a Hook" ? ["`also`"] : [];
+
+            try {
+              const failure = Effect.runPromise(
+                Effect.flip(scheduler.book(requested))
+              );
+
+              await reached.promise;
+
+              await expect(failure).resolves.toMatchObject(timedOut.error);
+              await expect(stored()).resolves.toBe(0);
+
+              // The connection is gone and the lock with it: another write gets through while the callback is still held.
+              await Effect.runPromise(scheduler.book(requested));
+
+              const saved = ["`also`", "a Hook", "next Hook", "after commit"];
+
+              const closed = Effect.runPromise(Scope.close(scope, Exit.void));
+
+              await sleep(50);
+
+              expect(events).not.toContain("released");
+
+              gate.resolve(undefined);
+              await closed;
+
+              // The held stage ends, and nothing after it starts.
+              expect(events).toStrictEqual([
+                ...before,
+                ...saved,
+                stage,
+                "released",
+              ]);
+              await expect(stored()).resolves.toBe(1);
+            } finally {
+              gate.resolve(undefined);
+              await Effect.runPromise(Scope.close(scope, Exit.void));
+            }
+          }
+        );
       });
     });
 

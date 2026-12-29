@@ -6,11 +6,12 @@ import { spawnSync } from "node:child_process";
 const BASELINE_0_6 = 66_179;
 
 /**
- * 157% of the 0.6 baseline: raised from 154% for `findFirstSlot`, which took main from 101,723 to 103,586 (the baseline 88,799).
+ * 158% of the 0.6 baseline: raised from 157% for transactions that end before their callback (#338), which took main from 103,845 to 104,433 (the baseline 88,801 to 89,389): a fixed cost, not one per Plugin.
+ * 157% was raised from 154% for `findFirstSlot`, which took main from 101,723 to 103,586 (the baseline 88,799).
  * At 154%, main was 100,453 (152%), the baseline 85,666, measured on one thread.
  * Before that it was measured on parallel checkers, at 125% (#175), 130% (#179) then 145% (#180).
  */
-const BUDGET = Math.round(BASELINE_0_6 * 1.57);
+const BUDGET = Math.round(BASELINE_0_6 * 1.58);
 
 /** Type-check one fixture's project; its instantiation count, or a failure message. */
 function measure(

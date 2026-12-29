@@ -78,3 +78,14 @@ We choose option 3.
 - **Reports only observe.** They carry no ids, Developer Fields or errors, and a broken handler or Logger can't change the write.
 - **Negative:** whoever read the provider's error from the log no longer finds it there.
 - **Rejected:** a scheduler-wide handler alone, since one call couldn't pick its own; and `scheduler.withDiagnostics(handler)`, which adds a second scheduler concept and a reserved Plugin name.
+
+## Amendment (2026-12-29): a transaction that times out before its callback (#338)
+
+Prisma's deadline rejects the transaction while its callback still runs. The write used to count as over at that point, so the Layer released the Hooks' services, and then the callback started the next Hook.
+
+- **Three things are now separate.** The caller stops waiting on an interrupt, as before. The Action fails when the Adapter rejects. The admission ends when the callback has stopped too.
+- **The failure is delivered at the deadline**, with the Adapter's own error, and once. Waiting for the callback first would let one that hangs hang every caller, which is what the deadline is there to prevent.
+- **No stage starts on an ended transaction**: no Plugin's busy time, Policy's `load`, `also` or in-transaction Hook, and no work at all if it ended before the work was entered. After-commit Hooks need a commit, so they don't run either.
+- **A stage already running is left to settle**, and releasing the Layer waits for it. Its result is ignored. A callback that never settles holds shutdown open, as a stalled Hook already did: the host owns that deadline.
+- **Rejected: interrupting the callback.** An interrupted fiber leaves at once, but a Promise it was awaiting runs on, so the Layer would release services still in use. Interrupting as well as waiting for the Promises would only work for those fasti makes itself, not for one inside a native handler. For the same reason, a Promise that a native handler abandons itself, for example with `Effect.timeout`, isn't waited for, as before.
+- **The plain form** starts no further stage either, but has no Layer to hold open: a failed Action's `also` or Hook may still be running when the app disconnects.

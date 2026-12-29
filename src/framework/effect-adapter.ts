@@ -27,6 +27,8 @@ import type { AdapterErrorReason } from "./errors.js";
 
 /** The Adapter's reads, as Effects that fail with {@link AdapterError}. */
 export interface EffectReads<S extends AnySchema> {
+  /** Run before each stage of a unit of work (a Plugin's busy time, a Policy's `load`, `also`, a Hook): fails once its transaction has ended without it. Always succeeds outside a unit. */
+  readonly ensureOpen: Effect.Effect<void, AdapterError>;
   readonly getBooking: (
     id: BookingId
   ) => Effect.Effect<BookingRecord<S> | null, AdapterError>;
@@ -114,6 +116,7 @@ function liftReads<S extends AnySchema>(
   raw: AdapterReads<S> & RecordReads<S>
 ): EffectReads<S> {
   return {
+    ensureOpen: Effect.void,
     getRecord: (table, id) =>
       attempt(async () => await raw.getRecord(table, id)),
     listRecords: (table, query) =>
@@ -124,10 +127,12 @@ function liftReads<S extends AnySchema>(
 }
 
 function liftLocked<S extends AnySchema, Tx>(
-  raw: LockedAdapter<S, Tx, VerbGroup>
+  raw: LockedAdapter<S, Tx, VerbGroup>,
+  ensureOpen: EffectReads<S>["ensureOpen"]
 ): EffectLocked<S, Tx> {
   return {
     ...liftReads(raw),
+    ensureOpen,
     tx: raw.tx,
     insertBooking: (booking) =>
       attempt(async () => await raw.insertBooking(booking)),
@@ -184,15 +189,32 @@ export function liftAdapter<S extends AnySchema, Tx>(
     ) =>
       Effect.flatMap(Effect.context<R>(), (services) =>
         Effect.flatten(
-          attempt(async (): Promise<Exit.Exit<A, E>> => {
-            let failure: Exit.Exit<A, E> | undefined;
+          attempt(async (): Promise<Exit.Exit<A, E | AdapterError>> => {
+            let failure: Exit.Exit<A, E | AdapterError> | undefined;
             let thrown: unknown;
+            // The Adapter can reject on a deadline while its callback still runs (ADR 017).
+            let ended = false;
             const rollback = new Error("fasti: the unit of work failed");
 
             try {
               return await raw.withResourceLock(resourceId, async (locked) => {
+                const ensureOpen: EffectReads<S>["ensureOpen"] = Effect.suspend(
+                  () =>
+                    ended || locked.expired?.() === true
+                      ? Effect.fail(
+                          new AdapterError(
+                            new Error(
+                              "fasti: the transaction ended before its work finished"
+                            )
+                          )
+                        )
+                      : Effect.void
+                );
+
                 const exit = await Effect.runPromiseExitWith(services)(
-                  work(liftLocked(locked))
+                  Effect.flatMap(ensureOpen, () =>
+                    work(liftLocked(locked, ensureOpen))
+                  )
                 );
 
                 if (Exit.isFailure(exit)) {
@@ -211,6 +233,8 @@ export function liftAdapter<S extends AnySchema, Tx>(
               }
 
               throw error;
+            } finally {
+              ended = true;
             }
           }, lockReason)
         )

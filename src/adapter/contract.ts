@@ -187,6 +187,12 @@ export type LockedAdapter<
   With<G, "records", RecordReads<S> & RecordWrites<S>> & {
     /** The ORM's own transaction, for the developer's writes (ADR 015). */
     readonly tx: Tx;
+    /**
+     * Whether the transaction has already ended without `work`, so nothing more can commit. For a database client that
+     * can end one while `work` still runs, as Prisma's deadline does: fasti then starts no further Policy, Plugin busy time, `also` or Hook.
+     * Leave it out when the transaction always waits for `work`.
+     */
+    readonly expired?: () => boolean;
     /** Store a new Booking. */
     readonly insertBooking: (
       booking: BookingRecord<S>
@@ -213,6 +219,7 @@ export type SchemaAdapter<
      * Run `work` as one transaction that excludes every other locked unit of work on the same Resource.
      * Resolves with the work's value and commits; if the work rejects, nothing persists and the call
      * rejects with the same reason. Locking more broadly is allowed; more narrowly is not.
+     * It may reject before `work` settles, on a deadline of the database client's, but must not run `work` again until it has.
      */
     readonly withResourceLock: <T>(
       resourceId: ResourceIdOf<S>,

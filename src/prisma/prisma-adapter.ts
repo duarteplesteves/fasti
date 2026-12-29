@@ -47,6 +47,9 @@ type PrismaTxOf<DB extends AnyPostgresClient> = Parameters<
 /** A client or a transaction: both run plans, and build them over the same contract. */
 type Queryable = Pick<AnyPostgresClient, "execute" | "query" | "raw" | "sql">;
 
+/** A transaction: `invalidated` once it has ended, on Prisma's deadline too. */
+type Transaction = Queryable & { readonly invalidated: boolean };
+
 /** A plan, as `query` and `execute` take it. */
 type Plan = Parameters<Queryable["query"]>[0];
 
@@ -496,7 +499,7 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
         ...reads(db),
         withResourceLock: async (lockedId, work) =>
           await db.transaction(
-            async (tx: Queryable) => {
+            async (tx: Transaction) => {
               if (lock) {
                 // The Resource Lock (I2, I-lock-pg): before any other work, held until COMMIT or ROLLBACK.
                 await acquireResourceLock(
@@ -556,6 +559,7 @@ export function createPrismaAdapter<DB extends AnyPostgresClient>(
               return await work({
                 ...reads(tx),
                 ...recordWrites<S>(tx, tableNamed),
+                expired: () => tx.invalidated,
                 insertBooking: async (booking) => {
                   const inserted = await backstopped(
                     "insertBooking",

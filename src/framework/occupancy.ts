@@ -72,8 +72,10 @@ export function occupants<S extends AnySchema, Tx>(
         Effect.forEach(
           sources,
           (source) =>
-            Effect.map(source.list(reads, query), (ranges) =>
-              ranges.map((range) => ({ kind: source.kind, range }))
+            Effect.flatMap(reads.ensureOpen, () =>
+              Effect.map(source.list(reads, query), (ranges) =>
+                ranges.map((range) => ({ kind: source.kind, range }))
+              )
             ),
           { concurrency }
         ),
