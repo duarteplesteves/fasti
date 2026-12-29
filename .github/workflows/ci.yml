@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: nubjs/setup-nub@7341d10dc01f2243049abf5e69de75a77128604b # v0.6.3
+      - uses: nubjs/setup-nub@d2c61935b3f915d28be5bf551ba146cac40c1586 # v0.7.1
         with:
           node-version-file: .nvmrc
           nub-version: 0.11.2 # exact: the action downloads this binary unverified; bump by hand
@@ -42,7 +42,7 @@ jobs:
         runtime: [node, bun]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: nubjs/setup-nub@7341d10dc01f2243049abf5e69de75a77128604b # v0.6.3
+      - uses: nubjs/setup-nub@d2c61935b3f915d28be5bf551ba146cac40c1586 # v0.7.1
         with:
           node-version-file: .nvmrc
           nub-version: 0.11.2 # exact: the action downloads this binary unverified; bump by hand
@@ -72,7 +72,7 @@ jobs:
       FASTI_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: nubjs/setup-nub@7341d10dc01f2243049abf5e69de75a77128604b # v0.6.3
+      - uses: nubjs/setup-nub@d2c61935b3f915d28be5bf551ba146cac40c1586 # v0.7.1
         with:
           node-version-file: .nvmrc
           nub-version: 0.11.2 # exact: the action downloads this binary unverified; bump by hand
