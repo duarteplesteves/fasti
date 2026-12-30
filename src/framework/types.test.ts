@@ -922,6 +922,64 @@ describe("Policy types", () => {
     >().toEqualTypeOf<FindSlotsError>();
   });
 
+  /** Never called: `findSlots` over several Resources, and the selections it refuses. */
+  function multiSearchCalls(
+    byStaff: Scheduler<typeof brandedSchema, undefined, []>
+  ) {
+    const scheduler = createScheduler({
+      adapter: memoryAdapter(),
+      policies: [closed, late],
+      schema: defaultSchema,
+    });
+
+    const { resourceId, ...rest } = search;
+    const resourceIds = [resourceId, "staff-b"] as const;
+    const several = { ...rest, resourceIds };
+    const excludeBookingId = mintBookingId();
+    // SAFETY: only the type is checked.
+    const staff = 1 as StaffId;
+
+    return {
+      book: scheduler.findSlots(several),
+      bookRelaxed: scheduler.findSlots({ ...several, relax: ["closed"] }),
+      // @ts-expect-error -- `late` applies to reschedule, not book.
+      bookWrong: scheduler.findSlots({ ...several, relax: ["late"] }),
+      // @ts-expect-error -- one or the other, not both.
+      both: scheduler.findSlots({ ...search, resourceIds }),
+      // @ts-expect-error -- as above, on a move.
+      bothMove: scheduler.findSlots({
+        ...search,
+        excludeBookingId,
+        resourceIds,
+      }),
+      branded: byStaff.findSlots({ ...rest, resourceIds: [staff] }),
+      // @ts-expect-error -- an unbranded id.
+      brandedWrong: byStaff.findSlots({ ...rest, resourceIds: [1] }),
+      moveRelaxed: scheduler.findSlots({
+        ...several,
+        excludeBookingId,
+        relax: ["availability", "late"],
+      }),
+      // @ts-expect-error -- no Resource at all.
+      neither: scheduler.findSlots(rest),
+    };
+  }
+
+  type MultiSearches = ReturnType<typeof multiSearchCalls>;
+
+  it("types findSlots over resourceIds as over resourceId", () => {
+    expectTypeOf<MultiSearches["book"]>().toEqualTypeOf<Searches["book"]>();
+    expectTypeOf<MultiSearches["bookRelaxed"]>().toEqualTypeOf<
+      Searches["bookRelaxed"]
+    >();
+    expectTypeOf<MultiSearches["moveRelaxed"]>().toEqualTypeOf<
+      Searches["moveRelaxed"]
+    >();
+    expectTypeOf<
+      Ok<MultiSearches["branded"]>[number]["resourceId"]
+    >().toEqualTypeOf<StaffId>();
+  });
+
   /** Never called: `findFirstSlot` with and without `excludeBookingId` and `relax`. */
   function firstCalls() {
     const scheduler = createScheduler({

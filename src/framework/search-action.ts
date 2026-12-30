@@ -2,7 +2,12 @@ import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { PoliciesOf } from "../schema/table.js";
 import type { FindFirstSlotParams } from "./find-first-slot.js";
-import type { FindSlotsError, FindSlotsParams, Slot } from "./find-slots.js";
+import type {
+  FindSlotsError,
+  ResourceSelection,
+  SearchInput,
+  Slot,
+} from "./find-slots.js";
 import type { Form, Run } from "./forms.js";
 import type {
   BookingFieldName,
@@ -18,13 +23,17 @@ type Search = "findSlots" | "findFirstSlot";
 
 type Target = "book" | "reschedule";
 
+/** The selection stays out of `Omit`, which would merge its two forms into one that takes both or neither. */
 type SearchParams<S extends AnySchema, A extends Search, X> = Omit<
-  A extends "findSlots" ? FindSlotsParams<S> : FindFirstSlotParams<S>,
+  SearchInput,
   "excludeBookingId"
-> & {
-  /** Relaxed Policies still run and report waived Violations. */
-  readonly relax?: X;
-};
+> &
+  (A extends "findSlots"
+    ? ResourceSelection<S>
+    : Pick<FindFirstSlotParams<S>, "resourceIds">) & {
+    /** Relaxed Policies still run and report waived Violations. */
+    readonly relax?: X;
+  };
 
 /** A move may inherit any field. Widened registries also need a patch: only runtime knows their keys. */
 type MoveFields<S extends AnySchema, K> = [K] extends [never]

@@ -1,20 +1,19 @@
-import { setImmediate } from "node:timers/promises";
-
 import { assert, describe, expect, it } from "vitest";
 
 import { defineAdapter } from "../adapter/index.js";
-import {
-  column,
-  createScheduler,
-  definePolicy,
-  defineSchema,
-} from "../index.js";
+import { createScheduler, definePolicy } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import {
   uuidIdResources,
   uuidIdSchema,
 } from "../test-utils/conformance-schemas.js";
-import { refuse } from "../test-utils/refuse.js";
+import {
+  hundred,
+  instrumented,
+  midnights,
+  plainSchema,
+  refusing,
+} from "../test-utils/multi-search.js";
 import { unwrap } from "../test-utils/results.js";
 import { mintBookingId } from "./booking-id.js";
 
@@ -56,66 +55,6 @@ const day = {
   timezone: "Europe/Lisbon",
   to: Temporal.Instant.from("2030-06-03T16:00:00Z"),
 };
-
-/** An Adapter whose every verb fails the test. */
-const refusing = defineAdapter<undefined, "records">(() => ({
-  getRecord: refuse,
-  getBooking: refuse,
-  listRecords: refuse,
-  listBookings: refuse,
-  withResourceLock: refuse,
-}));
-
-/** 23:59 and 00:00 UTC every day, from 23:59: `2 × days + 2` Grid times, one more than the span's estimate. */
-function midnights(days: number) {
-  const from = Temporal.Instant.from("2030-06-03T23:59:00Z");
-
-  return {
-    from,
-    interval: 1439,
-    timezone: "UTC",
-    to: from.add({ hours: 24 * days, minutes: 2 }),
-  };
-}
-
-/** No Plugins: a search reads only Bookings, once per Resource. */
-const plainSchema = defineSchema({ resource: { idType: column.text() } });
-
-const hundred = Array.from({ length: 100 }, (_, i) => `r${i}`);
-
-/** A memory Adapter that records its `listBookings` calls, and rejects the one for `failing`. */
-function instrumented(failing?: string) {
-  const inner = memoryAdapter();
-  const resourceIds: unknown[] = [];
-  const reads = { active: 0, peak: 0, resourceIds };
-
-  const adapter = defineAdapter<undefined, "records">((s) => {
-    const raw = inner(s);
-
-    return {
-      ...raw,
-      listBookings: async (q) => {
-        reads.active += 1;
-        reads.peak = Math.max(reads.peak, reads.active);
-        reads.resourceIds.push(q.resourceId);
-
-        try {
-          await setImmediate();
-
-          if (q.resourceId === failing) {
-            throw new Error("read failed");
-          }
-
-          return await raw.listBookings(q);
-        } finally {
-          reads.active -= 1;
-        }
-      },
-    };
-  });
-
-  return { adapter, inner, reads };
-}
 
 describe("findFirstSlot", () => {
   it("returns the earliest start across Resources", async () => {

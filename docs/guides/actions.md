@@ -79,7 +79,7 @@ An `AdapterError`'s `reason` is `"ResourceLockTimeout"` when a write gave up wai
 
 ## `findSlots`
 
-Lists the free slots on one Resource that start in `[from, to)`.
+Lists the free slots that start in `[from, to)`, on one Resource or [on several](#on-several-resources).
 
 ```typescript
 const slots = await scheduler.findSlots({
@@ -128,9 +128,27 @@ if (slots.ok) {
 
 - **For moving a Booking.** Pass `excludeBookingId` to list the times `reschedule` would accept. That Booking leaves the overlap check, and each slot is judged by `reschedule`'s Policies instead of `book`'s, on the Booking's own Developer Fields. To try other values, pass them in `fields`: they aren't stored. An unknown id is `BookingNotFound`.
 
+### On several Resources
+
+For an "any available" calendar, pass `resourceIds` instead of `resourceId`: exactly one of the two. Everything else is the same.
+
+```typescript
+const slots = await scheduler.findSlots({
+  ...search, // as above, without resourceId
+  resourceIds: ["room-1", "room-2"],
+});
+// 09:00 room-1, 09:00 room-2, 09:15 room-1, …
+```
+
+- **One flat list.** Each Slot has its `resourceId`. They are in start order, and a tie goes to the Resource listed first. Two Resources free at 09:00 are two Slots. To show each time once, group them yourself, for example by `slot.start.epochMilliseconds`.
+- **All or nothing.** When one Resource fails, such as with an `AdapterError`, the whole search does: a Resource is never left out silently.
+- **Repeated and no ids.** A Resource listed twice is searched, counted and listed twice. An empty list gives `[]`.
+- **The limit is shared.** `resourceIds.length` × Grid times must stay within 10,000, or it's `InvalidParams` at `resourceIds` before anything is read. A month at 15 minutes is 2,880 Grid times, so three Resources fit and four don't: split the range or the Resources.
+- **Reads grow with the Resources.** Each one makes its own reads and Policy `load`s, for at most eight Resources at a time. It's one call, not one query.
+
 ## `findFirstSlot`
 
-The earliest free slot across several Resources, or `null` when none has one. It takes `findSlots`' params, with `resourceIds` in place of `resourceId`, and judges each Resource exactly as `findSlots` does (Policies, `relax`, `fields`, `excludeBookingId`).
+The earliest free slot across several Resources, or `null` when none has one. It takes `findSlots`' params, with `resourceIds` (never `resourceId`), and judges each Resource exactly as `findSlots` does (Policies, `relax`, `fields`, `excludeBookingId`).
 
 ```typescript
 const first = await scheduler.findFirstSlot({
@@ -300,13 +318,13 @@ In the Effect form, the same events go to [your `Logger`](./effect.md#diagnostic
 
 Work is bounded, and going over is `InvalidParams`, never a truncated list ([ADR 019](../adr/019-bounded-work-and-a-supported-date-range.md)):
 
-| What                       | Limit                                                         |
-| -------------------------- | ------------------------------------------------------------- |
-| Dates                      | Years 0001–9999                                               |
-| One `findSlots` search     | 10,000 Grid times: its span in days × the Grid times in a day |
-| One `findFirstSlot` search | 10,000 Grid times, summed across its Resources                |
-| `duration`                 | 31 days                                                       |
-| `availability.set`         | 100 rules, each with at most 1,000 exceptions                 |
+| What                       | Limit                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------ |
+| Dates                      | Years 0001–9999                                                                            |
+| One `findSlots` search     | 10,000 Grid times: its span in days × the Grid times in a day, summed across `resourceIds` |
+| One `findFirstSlot` search | 10,000 Grid times, summed across its Resources                                             |
+| `duration`                 | 31 days                                                                                    |
+| `availability.set`         | 100 rules, each with at most 1,000 exceptions                                              |
 
 The span × Grid times a day is an estimate, with a DST day counted as 24 hours. A search is refused when the estimate is over the limit, and also when the Grid times it really has are. There can be slightly more than estimated, mostly because the Grid restarts at each midnight: 23:59–00:01 with an `interval` of 1,439 has two, 23:59 and 00:00.
 

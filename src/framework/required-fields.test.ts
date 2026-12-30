@@ -197,6 +197,11 @@ describe("a search's `fields` types", () => {
       scheduler.findSlots({ ...search, fields: both }),
       scheduler.findSlots({ ...search, fields: both, relax }),
       scheduler.findFirstSlot({ ...first, fields: both }),
+      scheduler.findSlots({ ...first, fields: both, relax }),
+      // @ts-expect-error -- fields is missing.
+      scheduler.findSlots(first),
+      // @ts-expect-error -- serviceId is missing.
+      scheduler.findSlots({ ...first, fields: { customerId: "A" } }),
       // @ts-expect-error -- serviceId is missing.
       scheduler.findSlots({ ...search, fields: { customerId: "A" } }),
       // @ts-expect-error -- serviceId is missing.
