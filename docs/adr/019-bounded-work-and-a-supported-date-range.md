@@ -74,5 +74,5 @@ The count by the day is an estimate, and the Grid can have slightly more: with a
 
 `findSlots` also takes `resourceIds` (fasti#330), with the same summed budget as `findFirstSlot`. Each id counts, so one listed twice counts twice.
 
-- **Over the limit is always `["resourceIds"]`** in this form, before any `duration` is chosen, even for one Resource or a range that is over by itself. `findSlots` with `resourceId`, and `findFirstSlot`, keep `["to"]` for those.
+- **Over the limit is `["resourceIds"]`** in this form whenever there is a Resource, before any `duration` is chosen, even for one Resource or a range that is over by itself. `findSlots` with `resourceId`, and `findFirstSlot`, keep `["to"]` for those.
 - **No Resources**: the range must still be within the limit for one, as in `findFirstSlot`, and is reported at `["to"]`.

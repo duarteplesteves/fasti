@@ -11,16 +11,17 @@ import {
   definePolicy,
   defineSchema,
 } from "../index.js";
-import type { InvalidParams, Slot } from "../index.js";
+import type { InvalidParams } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import {
-  hundred,
+  hundredIds,
   instrumented,
   midnights,
   plainSchema,
   refusing,
 } from "../test-utils/multi-search.js";
 import { unwrap } from "../test-utils/results.js";
+import { untyped } from "../test-utils/untyped.js";
 import { mintBookingId } from "./booking-id.js";
 
 /** Monday 3 June 2030, 09:00 UTC. */
@@ -51,11 +52,6 @@ function memory() {
   });
 }
 
-/** Each slot as "hour Resource". */
-function list(slots: readonly Slot<typeof plainSchema, unknown>[]) {
-  return slots.map((s) => `${s.start.hour} ${s.resourceId}`);
-}
-
 /** The issues of a search that must be InvalidParams. */
 async function issues(
   call: Promise<
@@ -80,20 +76,13 @@ async function paths(call: Parameters<typeof issues>[0]) {
   return all.map((issue) => issue.path);
 }
 
-/** `value` past the types, as a plain-JS caller passes it. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- the point is to pass anything.
-function untyped(value: unknown): never {
-  // SAFETY: only for calls that must be refused at runtime.
-  return value as never;
-}
-
 /** A duration that must never be chosen. */
 function never(): number {
   throw new Error("no duration may be chosen");
 }
 
 /** Each slot as "hour Resource", then the Policies it waives. */
-function hours(
+function list(
   slots: readonly {
     readonly start: Temporal.ZonedDateTime;
     readonly resourceId: string;
@@ -262,6 +251,28 @@ describe("an invalid selection from an untyped caller", () => {
     await expect(
       paths(untouched.findSlots(untyped({ ...search, resourceId: undefined })))
     ).resolves.toStrictEqual([["resourceId"]]);
+  });
+
+  it("is reported with the search's other issues", async () => {
+    await expect(
+      paths(
+        untouched.findSlots(
+          untyped({ ...search, interval: 0, relax: ["no"], resourceIds: [1] })
+        )
+      )
+    ).resolves.toStrictEqual([["resourceIds", 0], ["interval"], ["relax", 0]]);
+    await expect(
+      paths(
+        untouched.findSlots(
+          untyped({
+            ...search,
+            interval: 1440,
+            resourceIds: [1],
+            to: nine.add({ hours: 24 * 10_001 }),
+          })
+        )
+      )
+    ).resolves.toStrictEqual([["resourceIds", 0], ["resourceIds"]]);
   });
 
   it("takes safe integers, 0 included, when the schema's ids are integers", async () => {
@@ -502,9 +513,9 @@ describe("Policies over resourceIds", () => {
     const bob = { ...ids, fields: { customer: "Bob" } } as const;
     const strict = unwrap(await scheduler.findSlots(ada));
 
-    expect(hours(strict)).toStrictEqual(["10 a", "10 b"]);
+    expect(list(strict)).toStrictEqual(["10 a", "10 b"]);
     expect(unwrap(await scheduler.findFirstSlot(ada))).toStrictEqual(strict[0]);
-    expect(hours(unwrap(await scheduler.findSlots(bob)))).toStrictEqual([
+    expect(list(unwrap(await scheduler.findSlots(bob)))).toStrictEqual([
       "9 a",
       "10 a",
       "10 b",
@@ -514,7 +525,7 @@ describe("Policies over resourceIds", () => {
       await scheduler.findSlots({ ...ada, relax: ["adaLate"] })
     );
 
-    expect(hours(relaxed)).toStrictEqual(["9 a adaLate", "10 a", "10 b"]);
+    expect(list(relaxed)).toStrictEqual(["9 a adaLate", "10 a", "10 b"]);
   });
 
   it("with excludeBookingId, judges as a move of that Booking on every Resource", async () => {
@@ -533,7 +544,7 @@ describe("Policies over resourceIds", () => {
     const slots = unwrap(await scheduler.findSlots(move));
 
     // Its own slot is free, `bookLate` doesn't run, and `adaLate` reads the stored customer.
-    expect(hours(slots)).toStrictEqual(["9 b", "10 a", "10 b"]);
+    expect(list(slots)).toStrictEqual(["9 b", "10 a", "10 b"]);
     expect(unwrap(await scheduler.findFirstSlot(move))).toStrictEqual(slots[0]);
   });
 
@@ -574,12 +585,12 @@ describe("failures and reads over resourceIds", () => {
     });
 
     await expect(
-      scheduler.findSlots({ ...search, resourceIds: hundred })
+      scheduler.findSlots({ ...search, resourceIds: hundredIds })
     ).resolves.toMatchObject({ error: { _tag: "AdapterError" }, ok: false });
   });
 
   it("reads each Resource as often as findFirstSlot, at most eight at a time", async () => {
-    const ids = { ...search, resourceIds: hundred };
+    const ids = { ...search, resourceIds: hundredIds };
 
     for (const run of [
       async (s: ReturnType<typeof memory>) => await s.findSlots(ids),
@@ -596,7 +607,7 @@ describe("failures and reads over resourceIds", () => {
       await expect(run(scheduler)).resolves.toMatchObject({ ok: true });
 
       expect(reads.resourceIds).toHaveLength(100);
-      expect(new Set(reads.resourceIds)).toStrictEqual(new Set(hundred));
+      expect(new Set(reads.resourceIds)).toStrictEqual(new Set(hundredIds));
       expect(reads.peak).toBe(8);
     }
   });

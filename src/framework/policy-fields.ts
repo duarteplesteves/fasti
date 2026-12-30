@@ -20,8 +20,8 @@ export function noPolicyFields(): Result<Values, AdapterError> {
   return { ok: true, value: {} };
 }
 
-/** Each Developer Field kind: whether a value is one, and how a message names it. */
-const kinds: Readonly<
+/** Each kind of Developer Field or Resource id: whether a value is one, and how a message names it. */
+export const fieldKinds: Readonly<
   Record<
     AnyColumn["kind"],
     { readonly name: string; readonly is: (value: FieldValue) => boolean }
@@ -57,7 +57,7 @@ function issuesFor(
       return [{ message: `fields.${name} is required by a Policy`, path }];
     }
 
-    const kind = kinds[field.type.kind];
+    const kind = fieldKinds[field.type.kind];
 
     return (value === null ? !field.required : kind.is(value))
       ? []

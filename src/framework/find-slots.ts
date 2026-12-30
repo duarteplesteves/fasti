@@ -1,4 +1,4 @@
-import { Clock, Effect, Predicate } from "effect";
+import { Clock, Effect } from "effect";
 
 import type { ResourceIdOf } from "../adapter/records.js";
 import { MAX_GRID_TIMES, checkBookings, checkInstant } from "../core/checks.js";
@@ -20,7 +20,7 @@ import type { FieldsPatch } from "./booking.js";
 import { AdapterError } from "./errors.js";
 import type { BookingNotFound, PolicyLoadError } from "./errors.js";
 import { occupants } from "./occupancy.js";
-import { parsePolicyFields } from "./policy-fields.js";
+import { fieldKinds, parsePolicyFields } from "./policy-fields.js";
 import type { ResolveFields } from "./policy-fields.js";
 import { applicable, judge, loadPolicies, parseRelax } from "./policy-pass.js";
 import type { RunnablePolicy, UnparsedRelax } from "./policy-pass.js";
@@ -407,18 +407,15 @@ function checkSelection<S extends AnySchema>(
     ];
   }
 
-  const [isId, name] =
-    schema.resource.idType.kind === "integer"
-      ? [Number.isSafeInteger, "a whole number"]
-      : [Predicate.isString, "a string"];
+  const kind = fieldKinds[schema.resource.idType.kind];
 
   // The spread fills an untyped caller's holes, which `flatMap` would skip.
   return [...ids].flatMap((id, i) =>
-    isId(id)
+    kind.is(id)
       ? []
       : [
           {
-            message: `A Resource id must be ${name}.`,
+            message: `A Resource id must be ${kind.name}.`,
             path: several ? ["resourceIds", i] : ["resourceId"],
           },
         ]
@@ -441,10 +438,20 @@ export function findSlots<S extends AnySchema, Tx>(
   FindSlotsError | PolicyLoadError
 > {
   return Effect.suspend(() => {
-    const valid = checked(checkSelection(ctx.schema, params), () => null);
+    const [bad, ...others] = checkSelection(ctx.schema, params);
 
-    if (!valid.ok) {
-      return Effect.fail(valid.error);
+    if (bad !== undefined) {
+      // How many Resources was meant is unknown, so the rest is checked as for one.
+      const rest = checkPreflight(
+        1,
+        prepareSearch(ctx, params),
+        "resourceIds" in params ? "resourceIds" : "to"
+      );
+
+      return Effect.fail<InvalidParams>({
+        _tag: "InvalidParams",
+        issues: [bad, ...others, ...rest],
+      });
     }
 
     if (params.resourceIds === undefined) {

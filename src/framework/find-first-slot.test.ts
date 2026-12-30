@@ -8,7 +8,7 @@ import {
   uuidIdSchema,
 } from "../test-utils/conformance-schemas.js";
 import {
-  hundred,
+  hundredIds,
   instrumented,
   midnights,
   plainSchema,
@@ -491,7 +491,7 @@ describe("findFirstSlot", () => {
       duration: 60,
       from: nine,
       interval: 60,
-      resourceIds: hundred,
+      resourceIds: hundredIds,
       timezone: "UTC",
       to: nine.add({ hours: 1 }),
     };
@@ -508,7 +508,7 @@ describe("findFirstSlot", () => {
         schema: plainSchema,
       });
 
-      for (const resourceId of hundred.slice(0, 8)) {
+      for (const resourceId of hundredIds.slice(0, 8)) {
         unwrap(
           await seeding.book({
             end: nine.add({ hours: 1 }),
@@ -534,7 +534,7 @@ describe("findFirstSlot", () => {
 
       expect(first?.resourceId).toBe("r0");
       expect(reads.resourceIds).toHaveLength(100);
-      expect(new Set(reads.resourceIds)).toStrictEqual(new Set(hundred));
+      expect(new Set(reads.resourceIds)).toStrictEqual(new Set(hundredIds));
       expect(reads.peak).toBeGreaterThan(1);
       expect(reads.peak).toBeLessThanOrEqual(8);
     });

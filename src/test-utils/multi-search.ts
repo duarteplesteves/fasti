@@ -31,7 +31,7 @@ export const plainSchema = defineSchema({
   resource: { idType: column.text() },
 });
 
-export const hundred = Array.from({ length: 100 }, (_, i) => `r${i}`);
+export const hundredIds = Array.from({ length: 100 }, (_, i) => `r${i}`);
 
 /** A memory Adapter that records its `listBookings` calls, and rejects the one for `failing`. */
 export function instrumented(failing?: string) {

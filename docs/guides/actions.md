@@ -142,7 +142,7 @@ const slots = await scheduler.findSlots({
 
 - **One flat list.** Each Slot has its `resourceId`. They are in start order, and a tie goes to the Resource listed first. Two Resources free at 09:00 are two Slots. To show each time once, group them yourself, for example by `slot.start.epochMilliseconds`.
 - **All or nothing.** When one Resource fails, such as with an `AdapterError`, the whole search does: a Resource is never left out silently.
-- **Repeated and no ids.** A Resource listed twice is searched, counted and listed twice. An empty list gives `[]`.
+- **Repeated and no ids.** A Resource listed twice is searched, counted and listed twice. An empty list gives `[]`, as long as the search is valid for one Resource.
 - **The limit is shared.** `resourceIds.length` × Grid times must stay within 10,000, or it's `InvalidParams` at `resourceIds` before anything is read. A month at 15 minutes is 2,880 Grid times, so three Resources fit and four don't: split the range or the Resources.
 - **Reads grow with the Resources.** Each one makes its own reads and Policy `load`s, for at most eight Resources at a time. It's one call, not one query.
 

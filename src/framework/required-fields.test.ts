@@ -14,6 +14,7 @@ import type { InvalidParams } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import { refuse } from "../test-utils/refuse.js";
 import { unwrap } from "../test-utils/results.js";
+import { untyped } from "../test-utils/untyped.js";
 import { mintBookingId } from "./booking-id.js";
 
 /** Two required text Developer Fields, a third no Policy needs, a nullable one and an Instant. */
@@ -157,13 +158,6 @@ async function paths(
   assert(!result.ok && "issues" in result.error, "expected InvalidParams");
 
   return result.error.issues.map((issue) => issue.path);
-}
-
-/** `value` past the types, as a plain-JS caller passes it. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- the point is to pass anything.
-function untyped(value: unknown): never {
-  // SAFETY: only for calls that must be refused at runtime.
-  return value as never;
 }
 
 describe("a search's `fields` types", () => {
