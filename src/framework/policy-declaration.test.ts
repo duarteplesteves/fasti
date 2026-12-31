@@ -11,8 +11,9 @@ import {
   definePolicy,
   defineSchema,
 } from "../index.js";
-import type { AnyPlainPolicyOf, FindSlotsParams } from "../index.js";
+import type { AnyPlainPolicyOf } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
+import type { ResourceSelection, SearchInput } from "./find-slots.js";
 
 const schema = defineSchema({
   booking: {
@@ -96,7 +97,8 @@ function refused(
   ];
 }
 
-declare const search: Omit<FindSlotsParams<typeof schema>, "excludeBookingId">;
+declare const search: Omit<SearchInput, "excludeBookingId"> &
+  ResourceSelection<typeof schema>;
 
 /** Never called: Policies defined inline infer as well, with and without requiresFields. */
 function inline() {

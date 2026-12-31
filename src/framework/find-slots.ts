@@ -1,11 +1,18 @@
 import { Clock, Effect } from "effect";
 
 import type { ResourceIdOf } from "../adapter/records.js";
-import { checkBookings } from "../core/checks.js";
-import { freeRanges, searchCandidates } from "../core/find-free-slots.js";
+import { MAX_GRID_TIMES, checkBookings, checkInstant } from "../core/checks.js";
+import type { CheckIssue } from "../core/checks.js";
+import {
+  checkSearch,
+  countGridStarts,
+  freeRanges,
+  gridTimeCount,
+  searchCandidates,
+} from "../core/find-free-slots.js";
 import type { GridSearch } from "../core/find-free-slots.js";
 import { checked } from "../core/result.js";
-import type { InvalidParams, Result } from "../core/result.js";
+import type { InvalidParams, Issue, Result } from "../core/result.js";
 import type { BookingId, SlotDuration } from "../core/types.js";
 import type { AnySchema, Fields } from "../schema/define-schema.js";
 import { fieldPatch, floorMs } from "./booking.js";
@@ -13,17 +20,18 @@ import type { FieldsPatch } from "./booking.js";
 import { AdapterError } from "./errors.js";
 import type { BookingNotFound, PolicyLoadError } from "./errors.js";
 import { occupants } from "./occupancy.js";
-import { parsePolicyFields } from "./policy-fields.js";
+import { fieldKinds, parsePolicyFields } from "./policy-fields.js";
 import type { ResolveFields } from "./policy-fields.js";
 import { applicable, judge, loadPolicies, parseRelax } from "./policy-pass.js";
 import type { RunnablePolicy, UnparsedRelax } from "./policy-pass.js";
 import type { Violation } from "./policy.js";
 import type { ActionContext } from "./scheduler-service.js";
 
-/** Params of `findSlots`: free slots on one Resource, starting in `[from, to)`. */
-export interface FindSlotsParams<S extends AnySchema> {
-  /** The Resource to search, typed by the schema's `idType`. */
-  readonly resourceId: ResourceIdOf<S>;
+/** Per call, so the load on a connection pool doesn't grow with the number of Resources. Not a cap on queries: each Resource's own reads still run at once. */
+const MAX_CONCURRENT_RESOURCES = 8;
+
+/** What every search takes, whichever Resources it looks at: free slots starting in `[from, to)`. */
+export interface SearchInput {
   /** Inclusive start of the range slots may start in. */
   readonly from: Temporal.Instant;
   /** Exclusive end of the range slots may start in; a slot's end may pass it. */
@@ -40,6 +48,23 @@ export interface FindSlotsParams<S extends AnySchema> {
   /** The slots this Booking could be rescheduled to: it leaves the conflict check, and the `reschedule` Policies run instead of `book`'s. */
   readonly excludeBookingId?: BookingId;
 }
+
+/** Exactly one of `resourceId` and `resourceIds`. */
+export type ResourceSelection<S extends AnySchema> =
+  | {
+      /** The Resource to search, typed by the schema's `idType`. */
+      readonly resourceId: ResourceIdOf<S>;
+      readonly resourceIds?: never;
+    }
+  | {
+      /** The Resources to search. A tie on start goes to the earlier one; one listed twice is searched, and its slots listed, twice. Empty: no slots. */
+      readonly resourceIds: readonly ResourceIdOf<S>[];
+      readonly resourceId?: never;
+    };
+
+/** Params of `findSlots`: free slots on one Resource, or on each of several, starting in `[from, to)`. */
+export type FindSlotsParams<S extends AnySchema> = SearchInput &
+  ResourceSelection<S>;
 
 /** A free slot from `findSlots`, with the caller's typed Resource id; `W` is the Violations of the Policies `relax` named. */
 export interface Slot<S extends AnySchema, W = never> {
@@ -112,9 +137,9 @@ function parseSearchPolicies<S extends AnySchema, Tx>(
  *
  * @returns The Grid and Policy inputs shared by all Resources in this search.
  */
-export function prepareSearch<S extends AnySchema, Tx>(
+function prepareSearch<S extends AnySchema, Tx>(
   ctx: ActionContext<S, Tx>,
-  params: Omit<FindSlotsParams<S>, "resourceId"> & SearchOptions
+  params: SearchInput & SearchOptions
 ): PreparedSearch<S> {
   const { duration, excludeBookingId, interval, timezone } = params;
   const target = excludeBookingId === undefined ? "book" : "reschedule";
@@ -133,7 +158,7 @@ export function prepareSearch<S extends AnySchema, Tx>(
 }
 
 /** Run one Resource's duration selector before any reads, inside the Effect so a throw is a defect. */
-export function searchResource<S extends AnySchema, Tx>(
+function searchResource<S extends AnySchema, Tx>(
   ctx: ActionContext<S, Tx>,
   resourceId: ResourceIdOf<S>,
   { grid, policyInputs, excludeBookingId }: PreparedSearch<S>
@@ -247,12 +272,163 @@ export function searchResource<S extends AnySchema, Tx>(
   });
 }
 
+/** Where a range over the budget on its own is reported: `findFirstSlot` keeps Core's `to`. */
+type OverRangePath = "to" | "resourceIds";
+
 /**
- * Free slots on a Resource: the Grid slots no blocking Booking or Block overlaps, judged by the same Policies as `book`, or `reschedule` with `excludeBookingId` (Invariant 5 of ADR 014's spec).
- * A slot breaking an unrelaxed Policy is hidden. Unlocked reads; each `load` runs once, over `[from, to + duration)`, with the longest `duration` chosen.
- * Every `duration` is chosen before any read; a throw in the function is a defect.
+ * ADR 019's budget over all Resources, for a range and interval `checkSearch` passed: first by its span, then by the Grid times there really are.
  *
- * @returns An Effect of the visible Slots in start order, each with its waived Violations; it fails with `InvalidParams`, `BookingNotFound` (for an unknown `excludeBookingId`) or `AdapterError`.
+ * @returns One issue at `["resourceIds"]` when it's over, else none.
+ */
+function checkSharedBudget(
+  resources: number,
+  search: Omit<GridSearch, "duration">,
+  overRangePath: OverRangePath
+): CheckIssue[] {
+  function over(perResource: number, bound: "" | "at least "): CheckIssue[] {
+    const gridTimes = resources * perResource;
+
+    return gridTimes > MAX_GRID_TIMES
+      ? [
+          {
+            message: `Search covers ${resources.toLocaleString("en-US")} ${resources === 1 ? "Resource" : "Resources"} × ${bound}${perResource.toLocaleString("en-US")} Grid times = ${bound}${gridTimes.toLocaleString("en-US")}; the limit is ${MAX_GRID_TIMES.toLocaleString("en-US")}. Split it into smaller ranges${perResource > MAX_GRID_TIMES ? "" : " or fewer Resources"}.`,
+            path: ["resourceIds"],
+          },
+        ]
+      : [];
+  }
+
+  const estimated = over(gridTimeCount(search), "");
+
+  // One Resource shares nothing: with `to`, `searchCandidates` checks its Grid as it walks it.
+  if (
+    estimated.length > 0 ||
+    resources === 0 ||
+    (resources === 1 && overRangePath === "to")
+  ) {
+    return estimated;
+  }
+
+  // The fewest Grid times each that go over.
+  const tooMany = Math.floor(MAX_GRID_TIMES / resources) + 1;
+
+  return over(countGridStarts(search, tooMany), "at least ");
+}
+
+/**
+ * Everything wrong with a search over several Resources, before any duration or read; the budget's issue comes last.
+ *
+ * @returns The issues, empty when the search is valid.
+ */
+function checkPreflight<S extends AnySchema>(
+  resources: number,
+  { grid, policyInputs }: PreparedSearch<S>,
+  overRangePath: OverRangePath
+): Issue[] {
+  const issues = checkSearch(grid);
+
+  // Core estimates only a valid range and interval, so then its one issue at `to` is the budget's.
+  const rangeIsOver =
+    gridTimeCount(grid) > MAX_GRID_TIMES &&
+    checkInstant(grid.to, ["to"]).length === 0 &&
+    issues.every(({ path }) => path[0] !== "from" && path[0] !== "interval");
+
+  const relabel =
+    rangeIsOver && overRangePath === "resourceIds" && resources > 0;
+
+  return [
+    ...(relabel ? issues.filter(({ path }) => path[0] !== "to") : issues),
+    ...(policyInputs.ok ? [] : policyInputs.error.issues),
+    ...(relabel || issues.length === 0
+      ? checkSharedBudget(resources, grid, overRangePath)
+      : []),
+  ];
+}
+
+/**
+ * Search several Resources, at most `MAX_CONCURRENT_RESOURCES` at a time, once their summed budget is checked.
+ *
+ * @returns An Effect of each Resource's Slots in start order, the lists in the order of `resourceIds`; it fails with the first Resource's failure, and with `InvalidParams` before any Adapter call.
+ */
+export function searchResources<S extends AnySchema, Tx>(
+  ctx: ActionContext<S, Tx>,
+  resourceIds: readonly ResourceIdOf<S>[],
+  params: SearchInput & SearchOptions,
+  overRangePath: OverRangePath
+): Effect.Effect<
+  readonly (readonly Slot<S, Violation<string, unknown>>[])[],
+  FindSlotsError | PolicyLoadError
+> {
+  const search = prepareSearch(ctx, params);
+
+  const valid = checked(
+    checkPreflight(resourceIds.length, search, overRangePath),
+    () => null
+  );
+
+  if (!valid.ok) {
+    return Effect.fail(valid.error);
+  }
+
+  const runs = resourceIds.map((resourceId) =>
+    searchResource(ctx, resourceId, search)
+  );
+
+  return Effect.all(runs, { concurrency: MAX_CONCURRENT_RESOURCES });
+}
+
+/**
+ * Exactly one of the two keys, holding ids of the schema's `idType`. Told by which key is there, so an untyped caller's empty value isn't taken for the other form.
+ *
+ * @returns The issues, one per bad id; empty when the selection is valid.
+ */
+function checkSelection<S extends AnySchema>(
+  schema: S,
+  params: ResourceSelection<S>
+): CheckIssue[] {
+  const several = "resourceIds" in params;
+
+  if (several === "resourceId" in params) {
+    return [
+      {
+        message: `Pass exactly one of resourceId and resourceIds, got ${several ? "both" : "neither"}.`,
+        path: ["resourceIds"],
+      },
+    ];
+  }
+
+  const ids: readonly ResourceIdOf<S>[] = params.resourceIds ?? [
+    params.resourceId,
+  ];
+
+  if (several && !Array.isArray(params.resourceIds)) {
+    return [
+      { message: "resourceIds must be an array.", path: ["resourceIds"] },
+    ];
+  }
+
+  const kind = fieldKinds[schema.resource.idType.kind];
+
+  // The spread fills an untyped caller's holes, which `flatMap` would skip.
+  return [...ids].flatMap((id, i) =>
+    kind.is(id)
+      ? []
+      : [
+          {
+            message: `A Resource id must be ${kind.name}.`,
+            path: several ? ["resourceIds", i] : ["resourceId"],
+          },
+        ]
+  );
+}
+
+/**
+ * Free slots on a Resource, or on each of `resourceIds`: the Grid slots no blocking Booking or Block overlaps, judged by the same Policies as `book`, or `reschedule` with `excludeBookingId` (Invariant 5 of ADR 014's spec).
+ * A slot breaking an unrelaxed Policy is hidden. Unlocked reads; each `load` runs once, over `[from, to + duration)`, with the longest `duration` chosen.
+ * Every `duration` is chosen before that Resource's reads; a throw in the function is a defect.
+ * With `resourceIds`, the ADR 019 budget is summed across them, and one Resource's failure fails the search.
+ *
+ * @returns An Effect of the visible Slots in start order, a tie to the Resource listed first, each with its waived Violations; it fails with `InvalidParams`, `BookingNotFound` (for an unknown `excludeBookingId`) or `AdapterError`.
  */
 export function findSlots<S extends AnySchema, Tx>(
   ctx: ActionContext<S, Tx>,
@@ -261,7 +437,35 @@ export function findSlots<S extends AnySchema, Tx>(
   readonly Slot<S, Violation<string, unknown>>[],
   FindSlotsError | PolicyLoadError
 > {
-  return Effect.suspend(() =>
-    searchResource(ctx, params.resourceId, prepareSearch(ctx, params))
-  );
+  return Effect.suspend(() => {
+    const [bad, ...others] = checkSelection(ctx.schema, params);
+
+    if (bad !== undefined) {
+      // How many Resources was meant is unknown, so the rest is checked as for one.
+      const rest = checkPreflight(
+        1,
+        prepareSearch(ctx, params),
+        "resourceIds" in params ? "resourceIds" : "to"
+      );
+
+      return Effect.fail<InvalidParams>({
+        _tag: "InvalidParams",
+        issues: [bad, ...others, ...rest],
+      });
+    }
+
+    if (params.resourceIds === undefined) {
+      // Not `searchResources`: this reports a bad chosen duration together with the Policy inputs' issues.
+      return searchResource(ctx, params.resourceId, prepareSearch(ctx, params));
+    }
+
+    return searchResources(ctx, params.resourceIds, params, "resourceIds").pipe(
+      // `flat` keeps the Resources' order and the sort is stable: a tie keeps the Resource listed first.
+      Effect.map((lists) =>
+        lists
+          .flat()
+          .toSorted((x, y) => Temporal.ZonedDateTime.compare(x.start, y.start))
+      )
+    );
+  });
 }

@@ -83,3 +83,7 @@ A plain write Action takes a second argument, `{ onDiagnostic }`, that the Effec
 - **Only what is confirmed.** `"Unknown"` is the default, and covers everything else. This isn't a taxonomy of database errors: the driver's error stays on `cause`, for the developer to read.
 - **Older errors.** An `AdapterError` from a version without `reason`, met in an Effect-native Policy's `load`, is still recognised by its structure, and becomes one with reason `"Unknown"` and the same `cause`.
 - **Privacy.** Diagnostics don't carry the `reason`, a cause, SQL or a Resource id.
+
+## Amendment (2026-12-30): `findSlots` checks which Resources it was given (#330)
+
+`findSlots` takes exactly one of `resourceId` and `resourceIds`. This is an exception to "fasti never checks shape": both keys, neither, a list that isn't an array, or an id that isn't a string or whole number, as the `idType` says, is `InvalidParams` before any read. A wrong selection from an untyped caller would otherwise search the wrong Resources, or none, and look like a valid answer. Keys count by being there, so `resourceIds: undefined` next to a `resourceId` is both. Whether an id exists, or a uuid is well formed, still isn't checked.

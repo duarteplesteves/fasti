@@ -231,7 +231,7 @@ Each example stands alone. `at` and `scheduler` are as in the first one, `adapte
 
 | Action                                         | What it does                                               |
 | ---------------------------------------------- | ---------------------------------------------------------- |
-| `findSlots`                                    | Lists the free slots on a Resource                         |
+| `findSlots`                                    | Lists the free slots on one Resource, or on several        |
 | `findFirstSlot`                                | The earliest free slot across several Resources, or `null` |
 | `book`                                         | Creates a Booking                                          |
 | `reschedule`                                   | Moves a Booking in time, or to another Resource            |

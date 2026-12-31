@@ -1,72 +1,22 @@
 import { Effect } from "effect";
 
 import type { ResourceIdOf } from "../adapter/records.js";
-import { MAX_GRID_TIMES } from "../core/checks.js";
-import type { CheckIssue } from "../core/checks.js";
-import {
-  checkSearch,
-  countGridStarts,
-  gridTimeCount,
-} from "../core/find-free-slots.js";
-import type { GridSearch } from "../core/find-free-slots.js";
-import { checked } from "../core/result.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { PolicyLoadError } from "./errors.js";
-import { prepareSearch, searchResource } from "./find-slots.js";
+import { searchResources } from "./find-slots.js";
 import type {
   FindSlotsError,
-  FindSlotsParams,
-  Slot,
+  SearchInput,
   SearchOptions,
+  Slot,
 } from "./find-slots.js";
 import type { Violation } from "./policy.js";
 import type { ActionContext } from "./scheduler-service.js";
 
-/** Per call, so the load on a connection pool doesn't grow with the number of Resources. Not a cap on queries: each Resource's own reads still run at once. */
-const MAX_CONCURRENT_RESOURCES = 8;
-
 /** Params of `findFirstSlot`: `findSlots`' search, over several Resources. */
-export interface FindFirstSlotParams<S extends AnySchema> extends Omit<
-  FindSlotsParams<S>,
-  "resourceId"
-> {
+export interface FindFirstSlotParams<S extends AnySchema> extends SearchInput {
   /** The Resources to search. A tie on start goes to the earlier one. Empty: `null`. */
   readonly resourceIds: readonly ResourceIdOf<S>[];
-}
-
-/**
- * ADR 019's budget over all Resources, for a search `checkSearch` passed: first by its span, then by the Grid times there really are.
- *
- * @returns One issue at `["resourceIds"]` when it's over, else none.
- */
-function checkSharedBudget(
-  resources: number,
-  search: Omit<GridSearch, "duration">
-): CheckIssue[] {
-  function over(perResource: number, bound: "" | "at least "): CheckIssue[] {
-    const gridTimes = resources * perResource;
-
-    return gridTimes > MAX_GRID_TIMES
-      ? [
-          {
-            message: `Search covers ${resources.toLocaleString("en-US")} Resources × ${bound}${perResource.toLocaleString("en-US")} Grid times = ${bound}${gridTimes.toLocaleString("en-US")}; the limit is ${MAX_GRID_TIMES.toLocaleString("en-US")}. Split it into smaller ranges or fewer Resources.`,
-            path: ["resourceIds"],
-          },
-        ]
-      : [];
-  }
-
-  const estimated = over(gridTimeCount(search), "");
-
-  // One Resource shares nothing: `findSlots` checks its Grid as it walks it.
-  if (estimated.length > 0 || resources <= 1) {
-    return estimated;
-  }
-
-  // The fewest Grid times each that go over.
-  const tooMany = Math.floor(MAX_GRID_TIMES / resources) + 1;
-
-  return over(countGridStarts(search, tooMany), "at least ");
 }
 
 /**
@@ -82,31 +32,7 @@ export function findFirstSlot<S extends AnySchema, Tx>(
   Slot<S, Violation<string, unknown>> | null,
   FindSlotsError | PolicyLoadError
 > {
-  const { resourceIds } = params;
-  const search = prepareSearch(ctx, params);
-  const { grid, policyInputs } = search;
-  const searchIssues = checkSearch(grid);
-
-  const valid = checked(
-    [
-      ...searchIssues,
-      ...(policyInputs.ok ? [] : policyInputs.error.issues),
-      ...(searchIssues.length === 0
-        ? checkSharedBudget(resourceIds.length, grid)
-        : []),
-    ],
-    () => null
-  );
-
-  if (!valid.ok) {
-    return Effect.fail(valid.error);
-  }
-
-  const runs = resourceIds.map((resourceId) =>
-    searchResource(ctx, resourceId, search)
-  );
-
-  return Effect.all(runs, { concurrency: MAX_CONCURRENT_RESOURCES }).pipe(
+  return searchResources(ctx, params.resourceIds, params, "to").pipe(
     // Each list is in start order, and toSorted is stable: a tie keeps the Resource listed first.
     Effect.map(
       (lists) =>

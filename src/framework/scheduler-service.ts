@@ -92,7 +92,7 @@ export type SchedulerActions<
     CancelError<S> | LoadErrorFor<P[number], "cancel">,
     ViolationFor<P[number] | PluginPolicy<S>, "cancel">
   >;
-  /** Free slots on a Resource in a range, zoned in the caller's timezone. */
+  /** Free slots on one Resource (`resourceId`), or on each of several (`resourceIds`), by start and then the order listed; zoned in the caller's timezone. */
   readonly findSlots: SearchAction<F, S, P[number], "findSlots">;
   /** The earliest free slot across Resources, or `null`; a tie goes to the Resource listed first. */
   readonly findFirstSlot: SearchAction<F, S, P[number], "findFirstSlot">;
