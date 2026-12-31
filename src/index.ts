@@ -93,6 +93,8 @@ export type {
   DeleteBlockAlso,
   DeleteBlockError,
   DeleteBlockParams,
+  GetBlockError,
+  GetBlockParams,
   ListBlocksError,
   ListBlocksParams,
   UpdateBlockAlso,
@@ -126,6 +128,16 @@ export type {
 export type { Booking, ChangeAlso, FieldsPatch } from "./framework/booking.js";
 
 export type { FindFirstSlotParams } from "./framework/find-first-slot.js";
+
+export type {
+  GetBookingError,
+  GetBookingParams,
+} from "./framework/get-booking.js";
+
+export type {
+  ListBookingsError,
+  ListBookingsParams,
+} from "./framework/list-bookings.js";
 
 export type {
   FindSlotsError,

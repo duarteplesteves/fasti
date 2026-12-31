@@ -76,3 +76,13 @@ The count by the day is an estimate, and the Grid can have slightly more: with a
 
 - **Over the limit is `["resourceIds"]`** in this form whenever there is a Resource, before any `duration` is chosen, even for one Resource or a range that is over by itself. `findSlots` with `resourceId`, and `findFirstSlot`, keep `["to"]` for those.
 - **No Resources**: the range must still be within the limit for one, as in `findFirstSlot`, and is reported at `["to"]`.
+
+## Amendment (2026-12-31): lists are bounded by the caller's range
+
+`listBookings` (fasti#331) and `blocks.list` return every record overlapping `[from, to)`, with no row limit. The consequence above, that every caller-reachable path has bounded work, therefore doesn't cover them: the work is one indexed query, in proportion to the records in the range.
+
+- **The dates are still checked**: both ends in years 0001 to 9999, and `to` after `from`, before any read.
+- **No row limit and no truncation.** A partial list looks like a full one, as with slots. The Grid-time budget doesn't apply, since a list has no Grid.
+- **The caller chooses a sensible range**, such as a calendar month. An app that takes the range from its users should limit it.
+
+Pagination is a separate decision, if a measured problem needs it.

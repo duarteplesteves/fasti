@@ -79,7 +79,7 @@ const grace = await scheduler.book({
 - **Correct time.** Built on [Temporal](https://tc39.es/proposal-temporal/docs/), timezones and [DST](./docs/guides/core.md#dst) included.
 - **Plain async or Effect.** The same API in [both styles](./docs/guides/effect.md).
 
-**What it doesn't do:** a UI, emails, payments, Bookings shared by several customers (a Resource takes one at a time), or booking several Resources in one call. There is no `getBooking` or `listBookings` Action yet: read through your own database meanwhile. See the [roadmap](./ROADMAP.md).
+**What it doesn't do:** a UI, emails, payments, Bookings shared by several customers (a Resource takes one at a time), or booking several Resources in one call. See the [roadmap](./ROADMAP.md).
 
 ## Contents
 
@@ -237,8 +237,11 @@ Each example stands alone. `at` and `scheduler` are as in the first one, `adapte
 | `reschedule`                                   | Moves a Booking in time, or to another Resource            |
 | `cancel`                                       | Cancels a Booking and frees its slot; safe to repeat       |
 | `transition`                                   | Moves a Booking to another [Status](#statuses)             |
+| `getBooking`                                   | Reads one Booking by id, in any Status                     |
+| `listBookings`                                 | Lists a Resource's Bookings in a time range                |
 | `availability.set`, `.get`                     | Replaces or reads opening hours, with `availability()`     |
-| `blocks.create`, `.update`, `.delete`, `.list` | Manages [Blocks](#blocks), with `blocks()`                 |
+| `blocks.create`, `.update`, `.delete`          | Manages [Blocks](#blocks), with `blocks()`                 |
+| `blocks.get`, `.list`                          | Reads one Block by id, or a Resource's in a time range     |
 
 ```typescript
 const moved = await scheduler.reschedule({

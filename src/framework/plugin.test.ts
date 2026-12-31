@@ -702,6 +702,16 @@ describe("installing Plugins", () => {
       /"findFirstSlot" is a scheduler key/u,
     ],
     [
+      "a Plugin named getBooking",
+      [{ ...notes({ max: 1 }), name: "getBooking" }],
+      /"getBooking" is a scheduler key/u,
+    ],
+    [
+      "a Plugin named listBookings",
+      [{ ...notes({ max: 1 }), name: "listBookings" }],
+      /"listBookings" is a scheduler key/u,
+    ],
+    [
       "two tables with one name",
       [notes({ max: 1 }), { ...notes({ max: 1 }), name: "memos" }],
       /two tables are named "note"/u,

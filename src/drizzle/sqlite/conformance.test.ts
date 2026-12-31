@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { createClient } from "@libsql/client";
 import type { ResultSet } from "@libsql/client";
-import { count } from "drizzle-orm";
+import { count, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { drizzle as nodeSqlite } from "drizzle-orm/node-sqlite";
@@ -340,6 +340,91 @@ describe("drizzleAdapter on SQLite (libsql)", () => {
       await expect(
         adapter.listBookings({ overlapping, resourceId: "STAFF-A" })
       ).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("reads Bookings and Blocks back in logical names and Statuses, from renamed columns", async () => {
+    await database.db.delete(tables.textBooking);
+    await database.db.delete(tables.textBlock);
+
+    const scheduler = createScheduler({
+      adapter: drizzleAdapter(database.db),
+      schema: textIdSchema,
+    });
+
+    const resourceId = "staff-a";
+
+    const slot = {
+      end: Temporal.Instant.from("2030-06-03T10:00:00Z"),
+      start: Temporal.Instant.from("2030-06-03T09:00:00Z"),
+    };
+
+    const range = { from: slot.start, resourceId, to: slot.end };
+    const remindAt = Temporal.Instant.from("2030-06-02T09:00:00Z");
+    const ref = randomUUID();
+
+    const { id } = unwrap(
+      await scheduler.book({
+        ...slot,
+        fields: { count: 3, label: "cut", paid: true, ref, remindAt },
+        relax: ["availability"],
+        resourceId,
+      })
+    );
+
+    unwrap(await scheduler.cancel({ id }));
+
+    // Really renamed in the database, so the reads below have something to map.
+    await expect(
+      database.db.get(
+        sql`select t_booking_id, t_state, t_label from t_appointments`
+      )
+    ).resolves.toMatchObject({
+      t_booking_id: id,
+      t_label: "cut",
+      t_state: "T_VOID",
+    });
+
+    const booking = {
+      ...slot,
+      count: 3,
+      countOpt: null,
+      id,
+      label: "cut",
+      labelOpt: null,
+      paid: true,
+      paidOpt: null,
+      ref,
+      refOpt: null,
+      remindAt,
+      remindAtOpt: null,
+      resourceId,
+      status: "cancelled",
+    };
+
+    expect(unwrap(await scheduler.getBooking({ id }))).toStrictEqual(booking);
+    expect(unwrap(await scheduler.listBookings(range))).toStrictEqual([
+      booking,
+    ]);
+
+    const block = unwrap(
+      await scheduler.blocks.create({
+        ...slot,
+        fields: { flag: false, note: "lunch", until: slot.end },
+        resourceId,
+      })
+    );
+
+    expect(unwrap(await scheduler.blocks.get({ id: block.id }))).toStrictEqual({
+      ...slot,
+      flag: false,
+      flagOpt: null,
+      id: block.id,
+      note: "lunch",
+      noteOpt: null,
+      resourceId,
+      until: slot.end,
+      untilOpt: null,
     });
   });
 

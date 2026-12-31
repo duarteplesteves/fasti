@@ -9,6 +9,8 @@ An Action is a method on the scheduler. Every one returns a `Result`: `{ ok: tru
 | [`reschedule`](#reschedule)          | the moved `Booking`, same id and Status | `InvalidParams`, `BookingNotFound`, `StatusMismatch`, `SlotConflict`, `PolicyViolation` |
 | [`cancel`](#cancel)                  | `{ booking, alreadyCancelled }`         | `InvalidParams`, `BookingNotFound`, `TransitionNotDeclared`, `PolicyViolation`          |
 | [`transition`](#transition)          | the `Booking`, in its new Status        | `InvalidParams`, `BookingNotFound`, `StatusMismatch`, `SlotConflict`, `PolicyViolation` |
+| [`getBooking`](#getbooking)          | the `Booking`, in any Status            | `BookingNotFound`                                                                       |
+| [`listBookings`](#listbookings)      | `Booking[]`, by start, then id          | `InvalidParams`                                                                         |
 | [`availability.set`](#opening-hours) | `{ rules }`                             | `InvalidParams`                                                                         |
 | [`availability.get`](#opening-hours) | the stored rules                        |                                                                                         |
 
@@ -218,6 +220,42 @@ await scheduler.transition({ id, from: "booked", to: "noShow" });
 - It takes a partial `fields` patch.
 - It exists when some declared Transition doesn't end in `cancelled`.
 
+## `getBooking`
+
+```typescript
+const result = await scheduler.getBooking({ id });
+// { ok: true, value: { id, resourceId, start, end, status: "cancelled", customerName: "Ada" } }
+```
+
+- It finds a Booking in any Status, `cancelled` too. An unknown id is `BookingNotFound`, never `null`.
+- **It doesn't authorize access.** It returns the complete Booking, Developer Fields included, to whoever calls it. Check that the caller may see it before you send it on.
+- On Postgres, an id that isn't a UUID is an `AdapterError`, not `BookingNotFound`. Validate an id from a URL first.
+
+## `listBookings`
+
+The Bookings of one Resource that overlap `[from, to)`, for a calendar:
+
+```typescript
+const day = await scheduler.listBookings({
+  resourceId: "room-1",
+  from: at("00:00"),
+  to: at("00:00").add({ hours: 24 }), // exclusive: the next midnight
+});
+
+if (day.ok) {
+  const active = day.value.filter((booking) => booking.status !== "cancelled");
+}
+```
+
+- **Overlapping, not only inside.** A Booking that starts before `from` or ends after `to` is listed. One that ends exactly at `from`, or starts exactly at `to`, isn't.
+- **Every Status is listed**, `cancelled` too. They are sorted by start, then id, and no match is `[]`.
+- `to` must be after `from`, or it's `InvalidParams` before anything is read.
+- **Use a calendar-sized range**: a day, a week or a month. There is no row limit, so a wide range returns everything in it. If your users choose the range, limit it yourself.
+- **It doesn't authorize access.** It returns complete Bookings, Developer Fields included: check the caller first.
+- **For your own joins and filters, write your own query**, on [the tables fasti built](./databases.md). Don't list the Bookings and then look up each one's details.
+
+Both are plain reads: they take no Resource Lock, and run no Policy or Hook. For Blocks, see [`blocks.get` and `blocks.list`](./blocks.md#use).
+
 ## Opening hours
 
 `availability()` adds `scheduler.availability` and the `availability` [Policy](./policies.md), which applies to `book` and `reschedule`. A Resource with no rules has no opening hours, so nothing on it is bookable unless the call relaxes `availability`.
@@ -316,7 +354,7 @@ In the Effect form, the same events go to [your `Logger`](./effect.md#diagnostic
 
 ## Limits
 
-Work is bounded, and going over is `InvalidParams`, never a truncated list ([ADR 019](../adr/019-bounded-work-and-a-supported-date-range.md)):
+Searches and opening hours are bounded, and going over is `InvalidParams`, never a truncated list ([ADR 019](../adr/019-bounded-work-and-a-supported-date-range.md)):
 
 | What                       | Limit                                                                                      |
 | -------------------------- | ------------------------------------------------------------------------------------------ |
@@ -331,5 +369,7 @@ The span × Grid times a day is an estimate, with a DST day counted as 24 hours.
 A slot's end counts as a date too. A slot may end after `to`, but when one would end after year 9999, the whole search is `InvalidParams` at `duration`, naming that start.
 
 Page a longer search: the slots of `[a, b)` and `[b, c)` together are those of `[a, c)`.
+
+`listBookings` and `blocks.list` check their dates, but have no limit on how many records they return: that is up to the range you pass.
 
 Instants are floored to the millisecond.

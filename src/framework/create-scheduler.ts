@@ -140,6 +140,8 @@ export function createScheduler<
     cancel: plain(base.cancel, onDiagnostic),
     findSlots: plain(base.findSlots, onDiagnostic),
     findFirstSlot: plain(base.findFirstSlot, onDiagnostic),
+    getBooking: plain(base.getBooking, onDiagnostic),
+    listBookings: plain(base.listBookings, onDiagnostic),
     reschedule: plain(base.reschedule, onDiagnostic),
     transition: plain(base.transition, onDiagnostic),
     ...Object.fromEntries(
