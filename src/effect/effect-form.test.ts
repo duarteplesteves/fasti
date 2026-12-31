@@ -41,6 +41,7 @@ import {
   uuidIdResources,
   uuidIdSchema,
 } from "../test-utils/conformance-schemas.js";
+import { refuse } from "../test-utils/refuse.js";
 import { unwrap } from "../test-utils/results.js";
 import { Scheduler } from "./index.js";
 import type { SchedulerService, TxOf } from "./index.js";
@@ -160,6 +161,18 @@ function listingNonArray(
         ),
     };
   };
+}
+
+/** Wrap `inner` so its unlocked reads reject. */
+function rejectingReads(
+  inner: Adapter<undefined, "records">
+): Adapter<undefined, "records"> {
+  return (s) => ({
+    ...inner(s),
+    getBooking: refuse,
+    getRecord: refuse,
+    listBookings: refuse,
+  });
 }
 
 describe("Effect form", () => {
@@ -315,6 +328,22 @@ describe("Effect form", () => {
     await expect(
       viaEffect(adapter, (s) => s.listBookings(empty))
     ).resolves.toStrictEqual(failureOf(await plain.listBookings(empty)));
+  });
+
+  it("the reads fail with AdapterError when the Adapter rejects", async () => {
+    const tags = await viaEffect(rejectingReads(memoryAdapter()), (s) =>
+      Effect.all([
+        Effect.flip(s.getBooking({ id: mintBookingId() })),
+        Effect.flip(
+          s.listBookings({ from: at(0), resourceId: room, to: at(8) })
+        ),
+        Effect.flip(s.blocks.get({ id: mintBlockId() })),
+      ]).pipe(Effect.map((errors) => errors.map((error) => error._tag)))
+    );
+
+    expect(tags).toStrictEqual(
+      Exit.succeed(["AdapterError", "AdapterError", "AdapterError"])
+    );
   });
 
   it("blocks.get runs through the layer, with BlockNotFound in the error channel", async () => {

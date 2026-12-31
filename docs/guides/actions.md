@@ -239,7 +239,7 @@ The Bookings of one Resource that overlap `[from, to)`, for a calendar:
 const day = await scheduler.listBookings({
   resourceId: "room-1",
   from: at("00:00"),
-  to: at("23:59"),
+  to: at("00:00").add({ hours: 24 }), // exclusive: the next midnight
 });
 
 if (day.ok) {
@@ -354,7 +354,7 @@ In the Effect form, the same events go to [your `Logger`](./effect.md#diagnostic
 
 ## Limits
 
-Work is bounded, and going over is `InvalidParams`, never a truncated list ([ADR 019](../adr/019-bounded-work-and-a-supported-date-range.md)):
+Searches and opening hours are bounded, and going over is `InvalidParams`, never a truncated list ([ADR 019](../adr/019-bounded-work-and-a-supported-date-range.md)):
 
 | What                       | Limit                                                                                      |
 | -------------------------- | ------------------------------------------------------------------------------------------ |

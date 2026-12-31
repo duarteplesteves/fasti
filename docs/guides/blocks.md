@@ -55,7 +55,7 @@ if (lunch.ok) {
   await scheduler.blocks.delete({ id: lunch.value.id });
 }
 
-await scheduler.blocks.list({ resourceId: "room-1", from: at("00:00"), to: at("23:59") });
+await scheduler.blocks.list({ resourceId: "room-1", from: at("00:00"), to: at("00:00").add({ hours: 24 }) });
 ```
 
 | Action          | Value                                                         | Errors (`_tag`), besides `AdapterError`            |
