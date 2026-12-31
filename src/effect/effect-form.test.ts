@@ -15,6 +15,7 @@ import { assert, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { Adapter } from "../adapter/contract.js";
 import type { Result } from "../core/result.js";
 import { mintBookingId } from "../framework/booking-id.js";
+import { mintBlockId } from "../framework/plugins/blocks.js";
 import {
   availability,
   blocks,
@@ -27,6 +28,7 @@ import {
 } from "../index.js";
 import type {
   BlockNotFound,
+  BookingNotFound,
   ConflictingBlock,
   ConflictingBooking,
   SlotConflict,
@@ -39,6 +41,7 @@ import {
   uuidIdResources,
   uuidIdSchema,
 } from "../test-utils/conformance-schemas.js";
+import { unwrap } from "../test-utils/results.js";
 import { Scheduler } from "./index.js";
 import type { SchedulerService, TxOf } from "./index.js";
 
@@ -276,6 +279,68 @@ describe("Effect form", () => {
     );
 
     expect(gone).toStrictEqual(Exit.succeed(id));
+  });
+
+  it("getBooking and listBookings run through the layer, with BookingNotFound in the error channel", async () => {
+    const { adapter, booking } = await seeded();
+
+    await expect(
+      viaEffect(adapter, (s) => s.getBooking({ id: booking.id }))
+    ).resolves.toStrictEqual(Exit.succeed(booking));
+    await expect(
+      viaEffect(adapter, (s) =>
+        s.listBookings({ from: at(0), resourceId: room, to: at(8) })
+      )
+    ).resolves.toStrictEqual(Exit.succeed([booking]));
+
+    const id = mintBookingId();
+
+    const missing = await viaEffect(adapter, (s) =>
+      s.getBooking({ id }).pipe(
+        Effect.catchTag("BookingNotFound", (error) => {
+          expectTypeOf(error).toEqualTypeOf<BookingNotFound>();
+
+          return Effect.succeed(error.id);
+        })
+      )
+    );
+
+    expect(missing).toStrictEqual(Exit.succeed(id));
+  });
+
+  it("listBookings fails with the plain form's InvalidParams", async () => {
+    const { adapter, plain } = await seeded();
+    const empty = { from: at(1), resourceId: room, to: at(1) };
+
+    await expect(
+      viaEffect(adapter, (s) => s.listBookings(empty))
+    ).resolves.toStrictEqual(failureOf(await plain.listBookings(empty)));
+  });
+
+  it("blocks.get runs through the layer, with BlockNotFound in the error channel", async () => {
+    const { adapter, plain } = await seeded();
+
+    const block = unwrap(
+      await plain.blocks.create({ end: at(4), resourceId: room, start: at(3) })
+    );
+
+    await expect(
+      viaEffect(adapter, (s) => s.blocks.get({ id: block.id }))
+    ).resolves.toStrictEqual(Exit.succeed(block));
+
+    const id = mintBlockId();
+
+    const missing = await viaEffect(adapter, (s) =>
+      s.blocks.get({ id }).pipe(
+        Effect.catchTag("BlockNotFound", (error) => {
+          expectTypeOf(error).toEqualTypeOf<BlockNotFound>();
+
+          return Effect.succeed(error.id);
+        })
+      )
+    );
+
+    expect(missing).toStrictEqual(Exit.succeed(id));
   });
 
   it("reschedule runs through the layer, with StatusMismatch in the error channel", async () => {

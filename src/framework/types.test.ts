@@ -23,8 +23,14 @@ import type {
   CreateSchedulerParams,
   DeleteBlockError,
   DeleteBlockParams,
+  GetBlockError,
+  GetBlockParams,
+  GetBookingError,
+  GetBookingParams,
   ListBlocksError,
   ListBlocksParams,
+  ListBookingsError,
+  ListBookingsParams,
   RescheduleCandidate,
   Scheduler,
   UpdateBlockError,
@@ -175,6 +181,9 @@ describe("book types", () => {
     expectTypeOf({ ...base, resourceId: 1 }).not.toExtend<
       BookParams<typeof brandedSchema>
     >();
+    expectTypeOf<
+      ListBookingsParams<typeof brandedSchema>["resourceId"]
+    >().toEqualTypeOf<StaffId>();
   });
 
   it("fails with exactly BookError and returns a BookingId", () => {
@@ -453,12 +462,22 @@ describe("forms", () => {
         params: App<GetAvailabilityParams>
       ) => Promise<Result<readonly RuleRecord[], GetAvailabilityError>>
     >();
+    expectTypeOf<Plain["getBooking"]>().toEqualTypeOf<
+      (params: GetBookingParams) => Promise<Result<Booking<S>, GetBookingError>>
+    >();
+    expectTypeOf<Plain["listBookings"]>().toEqualTypeOf<
+      (
+        params: ListBookingsParams<S>
+      ) => Promise<Result<readonly Booking<S>[], ListBookingsError>>
+    >();
     expectTypeOf<keyof Plain>().toEqualTypeOf<
       | "book"
       | "reschedule"
       | "cancel"
       | "findSlots"
       | "findFirstSlot"
+      | "getBooking"
+      | "listBookings"
       | "availability"
     >();
   });
@@ -481,6 +500,11 @@ describe("forms", () => {
     expectTypeOf<Single<Blocks["delete"]>>().toEqualTypeOf<
       (params: DeleteBlockParams) => Promise<Result<void, DeleteBlockError>>
     >();
+    expectTypeOf<Single<Blocks["get"]>>().toEqualTypeOf<
+      (
+        params: GetBlockParams
+      ) => Promise<Result<App<Block<Reason>>, GetBlockError>>
+    >();
     expectTypeOf<Single<Blocks["list"]>>().toEqualTypeOf<
       (
         params: App<ListBlocksParams>
@@ -492,6 +516,8 @@ describe("forms", () => {
       | "cancel"
       | "findSlots"
       | "findFirstSlot"
+      | "getBooking"
+      | "listBookings"
       | "availability"
       | "blocks"
     >();
@@ -533,6 +559,14 @@ describe("forms", () => {
     expectTypeOf<ReturnType<typeof findFirstSlotCall>>().toEqualTypeOf<
       Effect.Effect<Slot<S> | null, FindSlotsError>
     >();
+    expectTypeOf<Service["getBooking"]>().toEqualTypeOf<
+      (params: GetBookingParams) => Effect.Effect<Booking<S>, GetBookingError>
+    >();
+    expectTypeOf<Service["listBookings"]>().toEqualTypeOf<
+      (
+        params: ListBookingsParams<S>
+      ) => Effect.Effect<readonly Booking<S>[], ListBookingsError>
+    >();
     expectTypeOf<Single<Service["cancel"]>>().toEqualTypeOf<
       (params: CancelParams<S>) => Effect.Effect<CancelValue<S>, CancelError<S>>
     >();
@@ -558,6 +592,11 @@ describe("forms", () => {
     >();
     expectTypeOf<Single<Service["blocks"]["delete"]>>().toEqualTypeOf<
       (params: DeleteBlockParams) => Effect.Effect<void, DeleteBlockError>
+    >();
+    expectTypeOf<Single<Service["blocks"]["get"]>>().toEqualTypeOf<
+      (
+        params: GetBlockParams
+      ) => Effect.Effect<App<Block<Reason>>, GetBlockError>
     >();
     expectTypeOf<Single<Service["blocks"]["list"]>>().toEqualTypeOf<
       (
@@ -1098,6 +1137,7 @@ describe("write options", () => {
   type S = typeof edgeSchema;
 
   const id = mintBookingId();
+  const range = { from: instant, resourceId: "staff-a", to: instant } as const;
 
   /** Never called: the types of calls with options. */
   function calls(
@@ -1137,8 +1177,14 @@ describe("write options", () => {
     return [
       // @ts-expect-error -- a read takes no options.
       s.findSlots(search, options),
+      // @ts-expect-error -- as above.
+      s.getBooking({ id }, options),
+      // @ts-expect-error -- as above.
+      s.listBookings(range, options),
       // @ts-expect-error -- a Plugin's read takes no options.
       s.availability.get({ resourceId: "staff-a" }, options),
+      // @ts-expect-error -- as above.
+      s.blocks.get({ id: mintBlockId() }, options),
       // @ts-expect-error -- an Effect Action reports to the caller's Logger.
       native.book(base, options),
       // @ts-expect-error -- as above.

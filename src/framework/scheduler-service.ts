@@ -15,7 +15,16 @@ import { findFirstSlot } from "./find-first-slot.js";
 import type { FindFirstSlotParams } from "./find-first-slot.js";
 import { findSlots } from "./find-slots.js";
 import type { FindSlotsParams } from "./find-slots.js";
-import type { Form, PolicedWriteAction, WriteAction } from "./forms.js";
+import type {
+  Form,
+  PolicedWriteAction,
+  ReadAction,
+  WriteAction,
+} from "./forms.js";
+import { getBooking } from "./get-booking.js";
+import type { GetBookingError, GetBookingParams } from "./get-booking.js";
+import { listBookings } from "./list-bookings.js";
+import type { ListBookingsError, ListBookingsParams } from "./list-bookings.js";
 import type { BusySource } from "./occupancy.js";
 import {
   pluginActions,
@@ -96,6 +105,20 @@ export type SchedulerActions<
   readonly findSlots: SearchAction<F, S, P[number], "findSlots">;
   /** The earliest free slot across Resources, or `null`; a tie goes to the Resource listed first. */
   readonly findFirstSlot: SearchAction<F, S, P[number], "findFirstSlot">;
+  /** The Booking with this id, in any Status. */
+  readonly getBooking: ReadAction<
+    F,
+    GetBookingParams,
+    Booking<S>,
+    GetBookingError
+  >;
+  /** The Resource's Bookings overlapping `[from, to)`, in every Status, sorted by start, then id. */
+  readonly listBookings: ReadAction<
+    F,
+    ListBookingsParams<S>,
+    readonly Booking<S>[],
+    ListBookingsError
+  >;
 } & PluginActionsOf<S, Tx, F> &
   ([TransitionEdge<S>] extends [never]
     ? unknown
@@ -168,6 +191,8 @@ export function bindActions<S extends AnySchema, Tx>(
     findSlots: (params: FindSlotsParams<S>) => findSlots(ctx, params),
     findFirstSlot: (params: FindFirstSlotParams<S>) =>
       findFirstSlot(ctx, params),
+    getBooking: (params: GetBookingParams) => getBooking(ctx, params),
+    listBookings: (params: ListBookingsParams<S>) => listBookings(ctx, params),
     // Always bound: on a schema with no edge, every call is InvalidParams before any Adapter call.
     transition: (params: TransitionParams<S>) => transition(ctx, params),
     reschedule: (params: RescheduleParams<S>) => reschedule(ctx, params),

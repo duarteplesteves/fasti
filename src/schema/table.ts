@@ -164,6 +164,8 @@ const schedulerKeys = [
   "cancel",
   "findFirstSlot",
   "findSlots",
+  "getBooking",
+  "listBookings",
   "reschedule",
   "transition",
 ] as const;

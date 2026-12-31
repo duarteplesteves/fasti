@@ -16,7 +16,7 @@ fasti finds free slots and writes Bookings on the app's own database, with no do
 
 ## The model
 
-- A **schema** (`defineSchema`) declares the Developer Fields, Statuses and Plugins. An **Adapter** connects fasti to a database. `createScheduler({ schema, adapter })` returns the **Actions**: `findSlots`, `book`, `reschedule`, `cancel`, `transition`, and one group per Plugin, such as `availability.set` or `blocks.create`.
+- A **schema** (`defineSchema`) declares the Developer Fields, Statuses and Plugins. An **Adapter** connects fasti to a database. `createScheduler({ schema, adapter })` returns the **Actions**: `findSlots`, `findFirstSlot`, `book`, `reschedule`, `cancel`, `transition`, `getBooking`, `listBookings`, and one group per Plugin, such as `availability.set` or `blocks.create`.
 - Every write runs in one transaction, under a lock on its Resource. First the **Invariants** (no overlap with blocking Bookings or busy time; never skippable), then the **Policies** (rules that one call may skip by name with `relax`), then the write, then `also`, then the Hooks.
 - Every Action returns a **Result**: `{ ok: true, value }` or `{ ok: false, error }`. Branch on `result.ok`, then switch on `error._tag` and TypeScript narrows the error. A rejected promise means a bug, or a throw in the app's own `also` or in-transaction Hook.
 
@@ -36,8 +36,10 @@ fasti finds free slots and writes Bookings on the app's own database, with no do
 
 **Reading and ids**
 
-- Read stored Bookings through the app's own ORM, from the tables fasti built (`bookingTable(schema)`, `recordTables(schema)`, `prismaModels` or `prismaSchema`). fasti has no get or list Action for Bookings.
-- A Booking id from outside, such as a URL param, gets branded with `as BookingId` (a type from `@fastijs/scheduler/core`). An unknown id comes back as `BookingNotFound`.
+- Read one Booking with `getBooking({ id })`, and a Resource's Bookings overlapping `[from, to)` with `listBookings({ resourceId, from, to })`. It lists every Status, `cancelled` too, with no row limit: pass a day, week or month. Blocks have `blocks.get` and `blocks.list`.
+- These reads return complete records, Developer Fields included, and don't check who is asking. Authorize the caller in the app first.
+- For joins or filters on the app's own data, query the tables fasti built (`bookingTable(schema)`, `recordTables(schema)`, `prismaModels` or `prismaSchema`) through the app's ORM, in one query. Don't list and then look up each row.
+- A Booking id from outside, such as a URL param, gets branded with `as BookingId` (a type from `@fastijs/scheduler/core`). An unknown id comes back as `BookingNotFound`. Validate that it is a UUID first: on Postgres, a malformed one is an `AdapterError`.
 
 **Writes of the app's own**
 

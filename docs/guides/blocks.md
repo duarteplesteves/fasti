@@ -48,6 +48,8 @@ if (!overLunch.ok && overLunch.error._tag === "SlotConflict") {
 }
 
 if (lunch.ok) {
+  await scheduler.blocks.get({ id: lunch.value.id }); // the same Block
+
   // Back early.
   await scheduler.blocks.update({ id: lunch.value.id, start: at("12:00"), end: at("13:00") });
   await scheduler.blocks.delete({ id: lunch.value.id });
@@ -61,6 +63,7 @@ await scheduler.blocks.list({ resourceId: "room-1", from: at("00:00"), to: at("2
 | `blocks.create` | the `Block`                                                   | `InvalidParams`, `SlotConflict`                    |
 | `blocks.update` | the updated `Block`                                           | `InvalidParams`, `SlotConflict`, `BlockNotFound`   |
 | `blocks.delete` | nothing                                                       | `BlockNotFound`                                    |
+| `blocks.get`    | the `Block`                                                   | `BlockNotFound`                                    |
 | `blocks.list`   | the Blocks overlapping `[from, to)`, sorted by start, then id | `InvalidParams`                                    |
 
 ## Rules
@@ -68,6 +71,7 @@ await scheduler.blocks.list({ resourceId: "room-1", from: at("00:00"), to: at("2
 - **The check runs both ways.** `book` refuses a slot over a Block, and `blocks.create` and `blocks.update` refuse a range over a blocking Booking. Both are a `SlotConflict`, and neither can be relaxed. To take a vacation over existing Bookings, cancel or move them first.
 - **A Block is a half-open `[start, end)` range of Instants**: no timezone, no recurrence. It may be in the past.
 - **`update`** takes the `id`, and optionally a new `start` and `end` (together) and the `fields` to change. It can't move a Block to another Resource.
+- **`get` and `list` don't authorize access.** They return complete Blocks, Developer Fields included: check the caller first. `list` has no row limit, so pass it a calendar-sized range, such as a day or a month. On Postgres, an id that isn't a UUID is an `AdapterError`, not `BlockNotFound`.
 - **Blocks may overlap each other**, and no Policy applies to their writes: a Block outside opening hours is fine.
 - **The Effect form** has the same `blocks` Actions.
 

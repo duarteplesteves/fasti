@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { checkInstant, checkInstantRange } from "../../core/checks.js";
+import { checkInstantRange } from "../../core/checks.js";
 import { checked } from "../../core/result.js";
 import type { InvalidParams } from "../../core/result.js";
 import type { BlockId } from "../../core/types.js";
@@ -15,6 +15,7 @@ import { uuidV7 } from "../booking-id.js";
 import { fieldPatch, fieldValues, floorMs } from "../booking.js";
 import type { FieldValue, FieldsParam, FieldsPatch } from "../booking.js";
 import type { AdapterError, SlotConflict, Vetoed } from "../errors.js";
+import { parseOverlapping } from "../overlapping.js";
 import { definePlugin } from "../plugin.js";
 import type {
   Lock,
@@ -90,6 +91,12 @@ export interface DeleteBlockParams {
   readonly id: BlockId;
 }
 
+/** Params of `blocks.get`. */
+export interface GetBlockParams {
+  /** The Block to read. */
+  readonly id: BlockId;
+}
+
 /** Params of `blocks.list`: the Blocks of one Resource overlapping `[from, to)`. */
 export interface ListBlocksParams {
   /** The Resource whose Blocks to list. */
@@ -134,6 +141,9 @@ export type UpdateBlockError =
 /** Every way `blocks.delete` can fail. */
 export type DeleteBlockError = BlockNotFound | AdapterError;
 
+/** Every way `blocks.get` can fail. */
+export type GetBlockError = BlockNotFound | AdapterError;
+
 /** Every way `blocks.list` can fail. */
 export type ListBlocksError = InvalidParams | AdapterError;
 
@@ -162,6 +172,13 @@ export interface BlockActions<F extends Fields> {
     void,
     DeleteBlockAlso<F>,
     DeleteBlockError | Vetoed<unknown>
+  >;
+  /** The Block with this id. */
+  readonly get: NativeRead<
+    BlockTables<F>,
+    GetBlockParams,
+    Block<F>,
+    GetBlockError
   >;
   /** The Resource's Blocks overlapping the range, sorted by start, then id. */
   readonly list: NativeRead<
@@ -226,6 +243,22 @@ function refuseBookings(
 }
 
 /**
+ * The Block `id`, read outside or on a unit.
+ *
+ * @returns An Effect of the stored Block; it fails with `BlockNotFound` or `AdapterError`.
+ */
+function findBlock(
+  records: RecordReadsOf<AnyBlockTables>,
+  id: BlockId
+): Effect.Effect<StoredBlock, GetBlockError> {
+  return Effect.filterOrFail(
+    records.block.get(id),
+    (stored): stored is StoredBlock => stored !== null,
+    (): BlockNotFound => ({ _tag: "BlockNotFound", id })
+  );
+}
+
+/**
  * Run `work` on the Block `id` under its Resource's lock: read unlocked to learn the Resource, then again on the unit.
  * `work` fails with `retry` when compare-and-set reports `changed`, and it all starts over, a bounded number of times.
  *
@@ -248,24 +281,12 @@ function lockBlock<V, C extends object, E>(
   Written<V, C>,
   E | BlockNotFound | Vetoed<unknown> | AdapterError
 > {
-  const notFound: BlockNotFound = { _tag: "BlockNotFound", id };
-
-  const once = Effect.flatMap(records.block.get(id), (seen) =>
-    seen === null
-      ? Effect.fail(notFound)
-      : lock<V, C, E | Retry | BlockNotFound | AdapterError>(
-          seen.resourceId,
-          (unit) =>
-            Effect.gen(function* lockedBlock() {
-              const stored = yield* unit.records.block.get(id);
-
-              if (stored === null) {
-                return yield* Effect.fail(notFound);
-              }
-
-              return yield* work(unit, stored);
-            })
-        )
+  const once = Effect.flatMap(findBlock(records, id), ({ resourceId }) =>
+    lock<V, C, E | Retry | BlockNotFound | AdapterError>(resourceId, (unit) =>
+      Effect.flatMap(findBlock(unit.records, id), (stored) =>
+        work(unit, stored)
+      )
+    )
   );
 
   return retryChanged(once);
@@ -342,33 +363,21 @@ function blocksPlugin(fields: Fields) {
             )
           ),
       },
+      get: {
+        kind: "read",
+        run: ({ id }: GetBlockParams, { records }) => findBlock(records, id),
+      },
       list: {
         kind: "read",
         run: (params: ListBlocksParams, { records }) => {
-          const from = floorMs(params.from);
-          const to = floorMs(params.to);
+          const overlapping = parseOverlapping(params);
 
-          const issues = [
-            ...checkInstant(from, ["from"]),
-            ...checkInstant(to, ["to"]),
-          ];
-
-          if (issues.length === 0 && Temporal.Instant.compare(from, to) >= 0) {
-            issues.push({
-              message: `to (${to.toString()}) must be after from (${from.toString()}).`,
-              path: ["to"],
-            });
-          }
-
-          // Before any Adapter call (Invariant 5).
-          const range = checked(issues, () => null);
-
-          return range.ok
+          return overlapping.ok
             ? records.block.list({
-                overlapping: { from, to },
+                overlapping: overlapping.value,
                 resourceId: params.resourceId,
               })
-            : Effect.fail(range.error);
+            : Effect.fail(overlapping.error);
         },
       },
       update: {

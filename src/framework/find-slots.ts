@@ -19,6 +19,7 @@ import { fieldPatch, floorMs } from "./booking.js";
 import type { FieldsPatch } from "./booking.js";
 import { AdapterError } from "./errors.js";
 import type { BookingNotFound, PolicyLoadError } from "./errors.js";
+import { getBooking } from "./get-booking.js";
 import { occupants } from "./occupancy.js";
 import { fieldKinds, parsePolicyFields } from "./policy-fields.js";
 import type { ResolveFields } from "./policy-fields.js";
@@ -192,14 +193,7 @@ function searchResource<S extends AnySchema, Tx>(
     const previous =
       excludeBookingId === undefined
         ? null
-        : yield* adapter.getBooking(excludeBookingId);
-
-    if (excludeBookingId !== undefined && previous === null) {
-      return yield* Effect.fail<BookingNotFound>({
-        _tag: "BookingNotFound",
-        id: excludeBookingId,
-      });
-    }
+        : yield* getBooking(ctx, { id: excludeBookingId });
 
     const now = Temporal.Instant.fromEpochMilliseconds(
       yield* Clock.currentTimeMillis

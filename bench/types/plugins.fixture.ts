@@ -232,6 +232,16 @@ export async function useBuiltins() {
     timezone: "Europe/Lisbon",
     to: end,
   });
+
+  const listed = await scheduler.listBookings({
+    from: start,
+    resourceId: staff,
+    to: end,
+  });
+
+  if (listed.ok && listed.value[0] !== undefined) {
+    await scheduler.getBooking({ id: listed.value[0].id });
+  }
 }
 
 /** Every Plugin Action, plain form. */

@@ -597,6 +597,27 @@ describe("Blocks occupy time", () => {
   });
 });
 
+describe("blocks.get", () => {
+  it("returns the Block with its Developer Fields", async () => {
+    const { scheduler } = await fresh();
+    const block = await createBlockAt(scheduler, 1, 2);
+
+    await expect(scheduler.blocks.get({ id: block.id })).resolves.toStrictEqual(
+      { ok: true, value: block }
+    );
+  });
+
+  it("refuses an unknown id as BlockNotFound", async () => {
+    const { scheduler } = await fresh();
+    const id = mintBlockId();
+
+    expect(errorOf(await scheduler.blocks.get({ id }))).toStrictEqual({
+      _tag: "BlockNotFound",
+      id,
+    });
+  });
+});
+
 describe("blocks.update", () => {
   it("moves a Block, keeping its Resource and fields", async () => {
     const { scheduler } = await fresh();

@@ -12,6 +12,7 @@ import {
   uuidIdSchema,
 } from "../test-utils/conformance-schemas.js";
 import { unwrap } from "../test-utils/results.js";
+import { mintBlockId } from "./plugins/blocks.js";
 
 const schema = uuidIdSchema;
 const [room] = uuidIdResources;
@@ -135,6 +136,10 @@ const actions = {
       resourceId: room,
       rules: [weekdays],
     }),
+  "blocks.get": async (adapter: Inner) =>
+    await createScheduler({ policies: [], adapter, schema }).blocks.get({
+      id: mintBlockId(),
+    }),
   book: async (adapter: Inner) =>
     await createScheduler({ policies: [], adapter, schema }).book({
       ...freeSlot,
@@ -151,13 +156,28 @@ const actions = {
       timezone: "Europe/Lisbon",
       to: freeSlot.end,
     }),
+  getBooking: async (adapter: Inner, id: BookingId) =>
+    await createScheduler({ policies: [], adapter, schema }).getBooking({ id }),
+  listBookings: async (adapter: Inner) =>
+    await createScheduler({ policies: [], adapter, schema }).listBookings({
+      from: seededSlot.start,
+      resourceId: room,
+      to: seededSlot.end,
+    }),
 };
 
 /** The Actions that take the Resource Lock. */
 const locking = ["availability.set", "book", "cancel"] as const;
 
 /** Every Action. */
-const allActions = [...locking, "availability.get", "findSlots"] as const;
+const allActions = [
+  ...locking,
+  "availability.get",
+  "blocks.get",
+  "findSlots",
+  "getBooking",
+  "listBookings",
+] as const;
 
 describe("an AdapterError's reason", () => {
   const marked = markLockTimeout(new Error("lock timeout"));
