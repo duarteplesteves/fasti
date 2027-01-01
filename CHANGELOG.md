@@ -1,5 +1,18 @@
 # @fastijs/scheduler
 
+## 0.13.0
+
+### Minor Changes
+
+- d827e30: `findSlots` can search several Resources in one call: `findSlots({ ...search, resourceIds: ["room-1", "room-2"] })`, for an "any available" calendar. You get one flat list by start, each slot with its `resourceId`; a tie goes to the Resource listed first. Pass exactly one of `resourceId` and `resourceIds`: both, neither, or an id of the wrong type is a type error, and `InvalidParams` at runtime before any database call. The 10,000 Grid-time limit is shared across the Resources, and going over is `InvalidParams` at `resourceIds`. If one Resource fails, the whole search does. `FindSlotsParams` is now a union type, not an interface: if you extend it with `interface`, use a type alias with `&` instead, and don't use a plain `Omit` or `Pick` on it, which merges the two forms. See [On several Resources](https://github.com/duarteplesteves/fasti/blob/main/docs/guides/actions.md#on-several-resources).
+- 3010d38: Read stored records through the scheduler, in both forms: `getBooking({ id })`, `listBookings({ resourceId, from, to })` and, with `blocks()`, `blocks.get({ id })`. They return the same records as the write Actions, with your Developer Fields and logical Statuses. A missing one is `BookingNotFound` or `BlockNotFound`. `listBookings` returns every Booking overlapping `[from, to)` on one Resource, `cancelled` ones too, by start and then id. It has no row limit, so pass a calendar-sized range. These reads don't authorize access: check the caller first. **A Plugin can no longer be named `getBooking` or `listBookings`**: `defineSchema` throws, so rename yours. See [Actions](https://github.com/duarteplesteves/fasti/blob/main/docs/guides/actions.md#getbooking).
+
+### Patch Changes
+
+- 4c177e8: `findFirstSlot` does less work when many slots are free. The slot it returns, the Policy checks it runs and its failures are unchanged.
+- 3738365: `findSlots({ resourceIds })` orders large listings faster. The slots and their order are unchanged.
+- d1c6237: On the Drizzle Postgres Adapter, `findSlots({ resourceIds })` and `findFirstSlot` make fewer queries over four or more Resources, and are faster for a staff calendar under load. The slots they return are unchanged. Resources read together also fail together: a Policy `load` that catches its own failed read no longer saves the search.
+
 ## 0.12.0
 
 ### Minor Changes
