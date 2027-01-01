@@ -158,15 +158,13 @@ function prepareSearch<S extends AnySchema, Tx>(
   };
 }
 
-/** Run one Resource's duration selector before any reads, inside the Effect so a throw is a defect. */
-function searchResource<S extends AnySchema, Tx>(
+/** Run one Resource's duration selector before any reads, inside the Effect so a throw is a defect. `keep` maps each free Slot and its start, for a caller that orders Slots. */
+function searchResource<S extends AnySchema, Tx, Kept>(
   ctx: ActionContext<S, Tx>,
   resourceId: ResourceIdOf<S>,
-  { grid, policyInputs, excludeBookingId }: PreparedSearch<S>
-): Effect.Effect<
-  readonly Slot<S, Violation<string, unknown>>[],
-  FindSlotsError | PolicyLoadError
-> {
+  { grid, policyInputs, excludeBookingId }: PreparedSearch<S>,
+  keep: (slot: Slot<S, Violation<string, unknown>>, startMs: number) => Kept
+): Effect.Effect<readonly Kept[], FindSlotsError | PolicyLoadError> {
   const { adapter } = ctx;
   const { from, to, timezone } = grid;
 
@@ -255,12 +253,15 @@ function searchResource<S extends AnySchema, Tx>(
       return violations.length > 0
         ? []
         : [
-            {
-              end: end.toZonedDateTimeISO(timezone),
-              resourceId,
-              start: start.toZonedDateTimeISO(timezone),
-              waived,
-            },
+            keep(
+              {
+                end: end.toZonedDateTimeISO(timezone),
+                resourceId,
+                start: start.toZonedDateTimeISO(timezone),
+                waived,
+              },
+              startMs
+            ),
           ];
     });
   });
@@ -342,15 +343,17 @@ function checkPreflight<S extends AnySchema>(
 /**
  * Search several Resources, at most `MAX_CONCURRENT_RESOURCES` at a time, once their summed budget is checked.
  *
- * @returns An Effect of each Resource's Slots in start order, the lists in the order of `resourceIds`; it fails with the first Resource's failure, and with `InvalidParams` before any Adapter call.
+ * @typeParam Kept - What `keep` makes of each Slot. Its type is inline, not an alias shared with `searchResource`: an alias exceeds the type-check budget.
+ * @returns An Effect of what `keep` made of each Resource's Slots, in start order, the lists in the order of `resourceIds`; it fails with the first Resource's failure, and with `InvalidParams` before any Adapter call.
  */
-export function searchResources<S extends AnySchema, Tx>(
+export function searchResources<S extends AnySchema, Tx, Kept>(
   ctx: ActionContext<S, Tx>,
   resourceIds: readonly ResourceIdOf<S>[],
   params: SearchInput & SearchOptions,
-  overRangePath: OverRangePath
+  overRangePath: OverRangePath,
+  keep: (slot: Slot<S, Violation<string, unknown>>, startMs: number) => Kept
 ): Effect.Effect<
-  readonly (readonly Slot<S, Violation<string, unknown>>[])[],
+  readonly (readonly Kept[])[],
   FindSlotsError | PolicyLoadError
 > {
   const search = prepareSearch(ctx, params);
@@ -365,7 +368,7 @@ export function searchResources<S extends AnySchema, Tx>(
   }
 
   const runs = resourceIds.map((resourceId) =>
-    searchResource(ctx, resourceId, search)
+    searchResource(ctx, resourceId, search, keep)
   );
 
   return Effect.all(runs, { concurrency: MAX_CONCURRENT_RESOURCES });
@@ -450,15 +453,28 @@ export function findSlots<S extends AnySchema, Tx>(
 
     if (params.resourceIds === undefined) {
       // Not `searchResources`: this reports a bad chosen duration together with the Policy inputs' issues.
-      return searchResource(ctx, params.resourceId, prepareSearch(ctx, params));
+      return searchResource(
+        ctx,
+        params.resourceId,
+        prepareSearch(ctx, params),
+        (slot) => slot
+      );
     }
 
-    return searchResources(ctx, params.resourceIds, params, "resourceIds").pipe(
+    return searchResources(
+      ctx,
+      params.resourceIds,
+      params,
+      "resourceIds",
+      // Comparing these numbers is far cheaper than comparing ZonedDateTimes.
+      (slot, startMs) => ({ slot, startMs })
+    ).pipe(
       // `flat` keeps the Resources' order and the sort is stable: a tie keeps the Resource listed first.
       Effect.map((lists) =>
         lists
           .flat()
-          .toSorted((x, y) => Temporal.ZonedDateTime.compare(x.start, y.start))
+          .toSorted((x, y) => x.startMs - y.startMs)
+          .map(({ slot }) => slot)
       )
     );
   });

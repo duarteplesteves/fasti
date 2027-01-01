@@ -94,6 +94,25 @@ function list(
   );
 }
 
+/** Each slot as "start end Resource", with offsets to show DST. */
+function times(
+  slots: readonly {
+    readonly start: Temporal.ZonedDateTime;
+    readonly end: Temporal.ZonedDateTime;
+    readonly resourceId: string;
+  }[]
+) {
+  return slots.map(({ end, resourceId, start }) =>
+    [
+      ...[start, end].map(
+        (t) =>
+          `${t.toPlainTime().toString({ smallestUnit: "minute" })}${t.offset}`
+      ),
+      resourceId,
+    ].join(" ")
+  );
+}
+
 describe("findSlots with resourceIds", () => {
   it("lists every Resource's slots by start, a tie to the Resource listed first", async () => {
     const slots = unwrap(
@@ -209,6 +228,105 @@ describe("findSlots with resourceIds", () => {
     );
 
     expect(list(slots)).toStrictEqual(["9 b", "9 a", "10 b", "10 a"]);
+  });
+});
+
+describe("the order of findSlots with resourceIds", () => {
+  it("orders slots across a DST fold and a DST gap by instant", async () => {
+    const newYork = {
+      duration: 60,
+      interval: 60,
+      resourceIds: ["b", "a"],
+      timezone: "America/New_York",
+    } as const;
+
+    const fold = await memory().findSlots({
+      ...newYork,
+      from: Temporal.Instant.from("2030-11-03T05:00:00Z"),
+      to: Temporal.Instant.from("2030-11-03T08:00:00Z"),
+    });
+
+    expect(times(unwrap(fold))).toStrictEqual([
+      "01:00-04:00 01:00-05:00 b",
+      "01:00-04:00 01:00-05:00 a",
+      "02:00-05:00 03:00-05:00 b",
+      "02:00-05:00 03:00-05:00 a",
+    ]);
+
+    const gap = await memory().findSlots({
+      ...newYork,
+      from: Temporal.Instant.from("2030-03-10T06:00:00Z"),
+      to: Temporal.Instant.from("2030-03-10T08:00:00Z"),
+    });
+
+    expect(times(unwrap(gap))).toStrictEqual([
+      "01:00-05:00 03:00-04:00 b",
+      "01:00-05:00 03:00-04:00 a",
+      "03:00-04:00 04:00-04:00 b",
+      "03:00-04:00 04:00-04:00 a",
+    ]);
+  });
+
+  it("returns exactly the slots of one search per Resource, interleaved", async () => {
+    /** Refuses every start on `full`, half past on the others, and odd UTC hours on `sparse`. */
+    const gate = definePolicy(
+      plainSchema,
+      { appliesTo: ["book"], name: "gate" },
+      ({ resourceId, start }) => {
+        const { hour, minute } = start.toZonedDateTimeISO("UTC");
+
+        return resourceId === "full" ||
+          minute === 30 ||
+          (resourceId === "sparse" && hour % 2 === 1)
+          ? { hour, minute }
+          : null;
+      }
+    );
+
+    const scheduler = createScheduler({
+      adapter: memoryAdapter(),
+      policies: [gate],
+      schema: plainSchema,
+    });
+
+    // Across New York's fold, with fractional bounds and a length that varies by start.
+    const params = {
+      duration: (start: Temporal.ZonedDateTime) => 30 + start.hour * 15,
+      from: Temporal.Instant.from("2030-11-03T03:59:59.5Z"),
+      interval: 30,
+      timezone: "America/New_York",
+      to: Temporal.Instant.from("2030-11-03T12:00:00Z"),
+    };
+
+    const resourceIds = ["z", "full", "sparse", "a", "z"];
+
+    for (const relax of [[], ["gate"]] as const) {
+      const lists = await Promise.all(
+        resourceIds.map(async (resourceId) =>
+          unwrap(await scheduler.findSlots({ ...params, relax, resourceId }))
+        )
+      );
+
+      // Each start in turn, then each Resource as passed.
+      const starts = Array.from({ length: 17 }, (_start, i) =>
+        Temporal.Instant.from("2030-11-03T04:00:00Z").add({ minutes: 30 * i })
+      );
+
+      const expected = starts.flatMap((start) =>
+        lists.flatMap((slots) =>
+          slots.filter((slot) => slot.start.toInstant().equals(start))
+        )
+      );
+
+      const ids = { ...params, relax, resourceIds };
+      const slots = unwrap(await scheduler.findSlots(ids));
+
+      expect(slots).toHaveLength(relax.length === 0 ? 24 : 70);
+      expect(slots).toStrictEqual(expected);
+      expect(unwrap(await scheduler.findFirstSlot(ids))).toStrictEqual(
+        slots[0]
+      );
+    }
   });
 });
 
