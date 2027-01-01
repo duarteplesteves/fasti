@@ -3,6 +3,7 @@ import { Clock, Effect } from "effect";
 import type { ResourceIdOf } from "../adapter/records.js";
 import { MAX_GRID_TIMES, checkBookings, checkInstant } from "../core/checks.js";
 import type { CheckIssue } from "../core/checks.js";
+import type { MsRange } from "../core/exact-time.js";
 import {
   checkSearch,
   countGridStarts,
@@ -82,6 +83,22 @@ export type FindSlotsError = InvalidParams | BookingNotFound | AdapterError;
 /** The same field patch as a move, with required keys enforced by the installed Policies. */
 export type SearchOptions = UnparsedRelax & FieldsPatch<Fields>;
 
+/** A free range that breaks no unrelaxed Policy: a `Slot` not zoned yet, without its Resource. */
+export interface Accepted {
+  readonly start: Temporal.Instant;
+  readonly end: Temporal.Instant;
+  readonly waived: readonly Violation<string, unknown>[];
+}
+
+/** One Resource's free ranges in start order, for a selector to judge. */
+export interface FreeSearch {
+  readonly free: readonly MsRange[];
+  /** Whether any Policy applies. Then a selector must judge every range: a Policy's `check` runs for each candidate, and a throw in it fails the search. */
+  readonly policed: boolean;
+  /** Check every Policy on a range; `null` when it breaks an unrelaxed one. */
+  readonly accept: (range: MsRange) => Accepted | null;
+}
+
 interface PreparedSearch<S extends AnySchema> {
   readonly grid: GridSearch;
   readonly policyInputs: Result<SearchPolicies<S>, InvalidParams>;
@@ -158,15 +175,33 @@ function prepareSearch<S extends AnySchema, Tx>(
   };
 }
 
-/** Run one Resource's duration selector before any reads, inside the Effect so a throw is a defect. `keep` maps each free Slot and its start, for a caller that orders Slots. */
-function searchResource<S extends AnySchema, Tx, Kept>(
+/**
+ * Zone an accepted range.
+ *
+ * @returns The Slot, in the search's timezone.
+ */
+export function zoneSlot<S extends AnySchema>(
+  { end, start, waived }: Accepted,
+  resourceId: ResourceIdOf<S>,
+  timezone: string
+): Slot<S, Violation<string, unknown>> {
+  return {
+    end: end.toZonedDateTimeISO(timezone),
+    resourceId,
+    start: start.toZonedDateTimeISO(timezone),
+    waived,
+  };
+}
+
+/** Run one Resource's duration selector before any reads, inside the Effect so a throw is a defect. `select` judges its free ranges and picks what to return. */
+function searchResource<S extends AnySchema, Tx, Selected>(
   ctx: ActionContext<S, Tx>,
   resourceId: ResourceIdOf<S>,
   { grid, policyInputs, excludeBookingId }: PreparedSearch<S>,
-  keep: (slot: Slot<S, Violation<string, unknown>>, startMs: number) => Kept
-): Effect.Effect<readonly Kept[], FindSlotsError | PolicyLoadError> {
+  select: (search: FreeSearch, resourceId: ResourceIdOf<S>) => Selected
+): Effect.Effect<Selected, FindSlotsError | PolicyLoadError> {
   const { adapter } = ctx;
-  const { from, to, timezone } = grid;
+  const { from, to } = grid;
 
   return Effect.gen(function* findSlotsRun() {
     const candidates = searchCandidates(grid);
@@ -232,38 +267,28 @@ function searchResource<S extends AnySchema, Tx, Kept>(
       return yield* Effect.fail(new AdapterError(free.error));
     }
 
-    return free.value.flatMap(({ endMs, startMs }) => {
-      const start = Temporal.Instant.fromEpochMilliseconds(startMs);
-      const end = Temporal.Instant.fromEpochMilliseconds(endMs);
+    return select(
+      {
+        accept: ({ endMs, startMs }) => {
+          const start = Temporal.Instant.fromEpochMilliseconds(startMs);
+          const end = Temporal.Instant.fromEpochMilliseconds(endMs);
+          const span = { end, resourceId, start };
 
-      const span = {
-        end,
-        resourceId,
-        start,
-      };
+          const { violations, waived } = judge(
+            loaded,
+            previous === null
+              ? { ...span, action: "book", now }
+              : { ...span, action: "reschedule", now, previous },
+            relax
+          );
 
-      const { violations, waived } = judge(
-        loaded,
-        previous === null
-          ? { ...span, action: "book", now }
-          : { ...span, action: "reschedule", now, previous },
-        relax
-      );
-
-      return violations.length > 0
-        ? []
-        : [
-            keep(
-              {
-                end: end.toZonedDateTimeISO(timezone),
-                resourceId,
-                start: start.toZonedDateTimeISO(timezone),
-                waived,
-              },
-              startMs
-            ),
-          ];
-    });
+          return violations.length > 0 ? null : { end, start, waived };
+        },
+        free: free.value,
+        policed: policies.length > 0,
+      },
+      resourceId
+    );
   });
 }
 
@@ -343,19 +368,16 @@ function checkPreflight<S extends AnySchema>(
 /**
  * Search several Resources, at most `MAX_CONCURRENT_RESOURCES` at a time, once their summed budget is checked.
  *
- * @typeParam Kept - What `keep` makes of each Slot. Its type is inline, not an alias shared with `searchResource`: an alias exceeds the type-check budget.
- * @returns An Effect of what `keep` made of each Resource's Slots, in start order, the lists in the order of `resourceIds`; it fails with the first Resource's failure, and with `InvalidParams` before any Adapter call.
+ * @typeParam Selected - What `select` returns for one Resource. The type of `select` is inline, not an alias shared with `searchResource`: an alias exceeds the type-check budget.
+ * @returns An Effect of what `select` returned for each Resource, in the order of `resourceIds`; it fails with the first Resource's failure, and with `InvalidParams` before any Adapter call.
  */
-export function searchResources<S extends AnySchema, Tx, Kept>(
+export function searchResources<S extends AnySchema, Tx, Selected>(
   ctx: ActionContext<S, Tx>,
   resourceIds: readonly ResourceIdOf<S>[],
   params: SearchInput & SearchOptions,
   overRangePath: OverRangePath,
-  keep: (slot: Slot<S, Violation<string, unknown>>, startMs: number) => Kept
-): Effect.Effect<
-  readonly (readonly Kept[])[],
-  FindSlotsError | PolicyLoadError
-> {
+  select: (search: FreeSearch, resourceId: ResourceIdOf<S>) => Selected
+): Effect.Effect<readonly Selected[], FindSlotsError | PolicyLoadError> {
   const search = prepareSearch(ctx, params);
 
   const valid = checked(
@@ -368,7 +390,7 @@ export function searchResources<S extends AnySchema, Tx, Kept>(
   }
 
   const runs = resourceIds.map((resourceId) =>
-    searchResource(ctx, resourceId, search, keep)
+    searchResource(ctx, resourceId, search, select)
   );
 
   return Effect.all(runs, { concurrency: MAX_CONCURRENT_RESOURCES });
@@ -420,6 +442,22 @@ function checkSelection<S extends AnySchema>(
 }
 
 /**
+ * Judge every free range of one Resource. `keep` maps each accepted one and its start.
+ *
+ * @returns What `keep` made of them, in start order.
+ */
+function listAccepted<Kept>(
+  { accept, free }: FreeSearch,
+  keep: (accepted: Accepted, startMs: number) => Kept
+): readonly Kept[] {
+  return free.flatMap((range) => {
+    const accepted = accept(range);
+
+    return accepted === null ? [] : [keep(accepted, range.startMs)];
+  });
+}
+
+/**
  * Free slots on a Resource, or on each of `resourceIds`: the Grid slots no blocking Booking or Block overlaps, judged by the same Policies as `book`, or `reschedule` with `excludeBookingId` (Invariant 5 of ADR 014's spec).
  * A slot breaking an unrelaxed Policy is hidden. Unlocked reads; each `load` runs once, over `[from, to + duration)`, with the longest `duration` chosen.
  * Every `duration` is chosen before that Resource's reads; a throw in the function is a defect.
@@ -435,6 +473,8 @@ export function findSlots<S extends AnySchema, Tx>(
   FindSlotsError | PolicyLoadError
 > {
   return Effect.suspend(() => {
+    const { timezone } = params;
+
     const [bad, ...others] = checkSelection(ctx.schema, params);
 
     if (bad !== undefined) {
@@ -457,7 +497,10 @@ export function findSlots<S extends AnySchema, Tx>(
         ctx,
         params.resourceId,
         prepareSearch(ctx, params),
-        (slot) => slot
+        (free, resourceId) =>
+          listAccepted(free, (range) =>
+            zoneSlot<S>(range, resourceId, timezone)
+          )
       );
     }
 
@@ -467,7 +510,11 @@ export function findSlots<S extends AnySchema, Tx>(
       params,
       "resourceIds",
       // Comparing these numbers is far cheaper than comparing ZonedDateTimes.
-      (slot, startMs) => ({ slot, startMs })
+      (free, resourceId) =>
+        listAccepted(free, (range, startMs) => ({
+          slot: zoneSlot<S>(range, resourceId, timezone),
+          startMs,
+        }))
     ).pipe(
       // `flat` keeps the Resources' order and the sort is stable: a tie keeps the Resource listed first.
       Effect.map((lists) =>

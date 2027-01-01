@@ -3,9 +3,11 @@ import { Effect } from "effect";
 import type { ResourceIdOf } from "../adapter/records.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import type { PolicyLoadError } from "./errors.js";
-import { searchResources } from "./find-slots.js";
+import { searchResources, zoneSlot } from "./find-slots.js";
 import type {
+  Accepted,
   FindSlotsError,
+  FreeSearch,
   SearchInput,
   SearchOptions,
   Slot,
@@ -17,6 +19,23 @@ import type { ActionContext } from "./scheduler-service.js";
 export interface FindFirstSlotParams<S extends AnySchema> extends SearchInput {
   /** The Resources to search. A tie on start goes to the earlier one. Empty: `null`. */
   readonly resourceIds: readonly ResourceIdOf<S>[];
+}
+
+/**
+ * Keep one Resource's first accepted range. When Policies apply, every range is still judged; without any, the first free one is accepted.
+ *
+ * @returns The range, not zoned yet, or `null` when none is accepted.
+ */
+function selectFirst({ accept, free, policed }: FreeSearch): Accepted | null {
+  let first: Accepted | null = null;
+
+  for (const range of policed ? free : free.slice(0, 1)) {
+    const accepted = accept(range);
+
+    first ??= accepted;
+  }
+
+  return first;
 }
 
 /**
@@ -32,21 +51,28 @@ export function findFirstSlot<S extends AnySchema, Tx>(
   Slot<S, Violation<string, unknown>> | null,
   FindSlotsError | PolicyLoadError
 > {
-  return searchResources(
+  const { timezone } = params;
+
+  const search = searchResources(
     ctx,
     params.resourceIds,
     params,
     "to",
-    (slot) => slot
-  ).pipe(
-    // Each list is in start order, and toSorted is stable: a tie keeps the Resource listed first.
-    Effect.map(
-      (lists) =>
-        lists
-          .flatMap((slots) => slots.slice(0, 1))
-          .toSorted((x, y) =>
-            Temporal.ZonedDateTime.compare(x.start, y.start)
-          )[0] ?? null
-    )
+    (free, resourceId) => {
+      const head = selectFirst(free);
+
+      return head === null ? null : { head, resourceId };
+    }
   );
+
+  return Effect.map(search, (heads) => {
+    // toSorted is stable: a tie keeps the Resource listed first.
+    const [winner] = heads
+      .filter((found) => found !== null)
+      .toSorted((x, y) => Temporal.Instant.compare(x.head.start, y.head.start));
+
+    return winner === undefined
+      ? null
+      : zoneSlot<S>(winner.head, winner.resourceId, timezone);
+  });
 }
