@@ -26,9 +26,11 @@ export type RecordTable = SharedRecordTable<PgTable>;
 
 /** One Resource's rows of a table. */
 export interface ListRowsParams {
+  /** The table to list. */
   readonly t: RecordTable;
   /** Whether rows have `start` and `end`; they are then sorted by `start`, then `id`, otherwise by `id`. */
   readonly timed: boolean;
+  /** The Resource whose rows to list, in the schema's `idType`. */
   readonly resourceId: string | number;
   /** Only the rows overlapping this half-open range; ignored unless `timed`. */
   readonly overlapping: ListBookingsQuery<AnySchema>["overlapping"] | undefined;
@@ -72,6 +74,17 @@ export function listRows(q: AnyPgDatabase): ListRows {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
     return rows as RecordRow[];
   };
+}
+
+/** The list at `position`. A miss is a defect: dropping rows would show a booked time as free. */
+function listAt(lists: readonly RecordRow[][], position: number): RecordRow[] {
+  const list = lists[position];
+
+  if (list === undefined) {
+    throw new Error(`drizzleAdapter: no list at position ${position}`);
+  }
+
+  return list;
 }
 
 /**
@@ -122,7 +135,7 @@ async function listEach(
   for (const { position, row } of rows) {
     // SAFETY: as in listRows.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
-    lists[position]?.push(row as RecordRow);
+    listAt(lists, position).push(row as RecordRow);
   }
 
   return lists;
@@ -154,7 +167,8 @@ export function groupedListRows(q: AnyPgDatabase): ListRows {
   const alone = listRows(q);
   const pending = new Map<string, Pending>();
 
-  async function start(
+  /** `resourceIds` is the group's own array: calls add to it until the next turn. */
+  async function readNextTurn(
     key: string,
     within: TableRange,
     resourceIds: readonly ListRowsParams["resourceId"][]
@@ -203,13 +217,13 @@ export function groupedListRows(q: AnyPgDatabase): ListRows {
     if (group === undefined) {
       const resourceIds: ListRowsParams["resourceId"][] = [];
 
-      group = { lists: start(key, within, resourceIds), resourceIds };
+      group = { lists: readNextTurn(key, within, resourceIds), resourceIds };
       pending.set(key, group);
     }
 
     const position = group.resourceIds.push(resourceId) - 1;
     const lists = await group.lists;
 
-    return lists[position] ?? [];
+    return listAt(lists, position);
   };
 }

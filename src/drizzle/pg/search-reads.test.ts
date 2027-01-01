@@ -284,6 +284,90 @@ describe.skipIf(url === undefined)("multi-Resource reads on Postgres", () => {
     );
   });
 
+  it.each([
+    // Lisbon skips 01:00 on 31 March 2030, and repeats it on 27 October.
+    { change: "gap", from: "2030-03-30T22:00:00Z", starts: 8 },
+    { change: "fold", from: "2030-10-26T22:00:00Z", starts: 7 },
+  ])(
+    "chooses durations and loads Policies as a search per Resource does, across a DST $change",
+    async ({ from: start, starts }) => {
+      // The same Booking table without Plugins, so nights are open.
+      const open = defineSchema({
+        plugins: [],
+        resource: { idType: column.uuid() },
+      });
+
+      const from = Temporal.Instant.from(start);
+
+      async function search(adapter: ReturnType<typeof grouped>) {
+        const chosen: string[] = [];
+        const loads: string[] = [];
+
+        const noting = ["one", "two"].map((name) =>
+          definePolicy(
+            open,
+            { appliesTo: ["book"], name },
+            async ({ reads, resourceId, ...range }) => {
+              loads.push(`${resourceId} ${name} ${range.to.toString()}`);
+
+              return await reads.listBookings({
+                overlapping: range,
+                resourceId,
+              });
+            },
+            () => null
+          )
+        );
+
+        const app = createScheduler({
+          adapter,
+          policies: noting,
+          schema: open,
+        });
+
+        const slots = unwrap(
+          await app.findSlots({
+            ...day,
+            duration: (at) => {
+              chosen.push(at.toString());
+
+              return at.hour % 2 === 0 ? 90 : 30;
+            },
+            from,
+            resourceIds: ids,
+            to: from.add({ hours: 8 }),
+          })
+        );
+
+        return {
+          chosen,
+          loads: ids.map((id) => loads.filter((load) => load.startsWith(id))),
+          slots,
+        };
+      }
+
+      const together = await search(grouped());
+
+      // Every Grid time of each Resource is free.
+      expect(together.chosen).toHaveLength(starts * ids.length);
+      expect(together.slots).toHaveLength(starts * ids.length);
+      // Each Policy once per Resource, in order, as far as the longest duration.
+      expect(together.loads[0]).toStrictEqual(
+        ["one", "two"].map(
+          (name) =>
+            `${first} ${name} ${from.add({ hours: 8, minutes: 90 }).toString()}`
+        )
+      );
+
+      const apart = await search(ungrouped());
+
+      expect({
+        ...together,
+        chosen: together.chosen.toSorted(),
+      }).toStrictEqual({ ...apart, chosen: apart.chosen.toSorted() });
+    }
+  );
+
   it("shares no query between simultaneous searches, whatever their ranges", async () => {
     const app = createScheduler({ adapter: grouped(), policies, schema });
     const apart = createScheduler({ adapter: ungrouped(), policies, schema });
