@@ -34,9 +34,9 @@ import {
   encodeBooking,
   encodeRecord,
 } from "../codec.js";
-import type { RecordRow, Row } from "../codec.js";
-import { col, query, recordTable } from "../query.js";
-import { groupedListRows, listRows } from "./list-rows.js";
+import type { RecordRow } from "../codec.js";
+import { col, query } from "../query.js";
+import { groupedListRows, listRows, pgRecordTable } from "./list-rows.js";
 import type { AnyPgDatabase, ListRows, RecordTable } from "./list-rows.js";
 import { bookingTable, recordTables } from "./tables.js";
 
@@ -57,16 +57,14 @@ async function byId(
   q: AnyPgDatabase,
   t: RecordTable,
   id: string
-): Promise<Row | undefined> {
+): Promise<RecordRow | undefined> {
   const [row] = await q
     .select()
     .from(t.table)
     .where(eq(col(t, "id"), id))
     .limit(1);
 
-  // SAFETY: a record table's columns are the schema's, of the kinds Row holds.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
-  return row as Row | undefined;
+  return row;
 }
 
 /**
@@ -166,7 +164,7 @@ function pluginTablesOf(schema: AnySchema): (table: string) => PluginTable {
       throw new Error(`drizzleAdapter: no Plugin table "${table}"`);
     }
 
-    return { def, t: recordTable(t) };
+    return { def, t: pgRecordTable(t) };
   };
 }
 
@@ -283,7 +281,7 @@ export function createDrizzleAdapter<DB extends RootPgDatabase>(
   return defineAdapter(
     <S extends AnySchema>(schema: S): SchemaAdapter<S, TxOf<DB>, "records"> => {
       const table = bookingTable(schema);
-      const bookings = recordTable(table);
+      const bookings = pgRecordTable(table);
       const codec = statusCodec(schema);
       const noOverlap = noOverlapConstraint(schema);
       const pluginTable = pluginTablesOf(schema);
@@ -309,9 +307,7 @@ export function createDrizzleAdapter<DB extends RootPgDatabase>(
               async () => await list({ ...params, t: bookings, timed: true })
             );
 
-            // SAFETY: bookingTable's columns are of the kinds Row holds.
-            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
-            return (rows as Row[]).map((row) => decodeBooking<S>(codec, row));
+            return rows.map((row) => decodeBooking<S>(codec, row));
           },
         };
       }

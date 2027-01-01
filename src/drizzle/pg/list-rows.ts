@@ -8,21 +8,47 @@ import {
   lt,
   sql,
 } from "drizzle-orm";
-import type { SQL } from "drizzle-orm";
-import type { PgAsyncDatabase, PgTable } from "drizzle-orm/pg-core";
+import type { ColumnType, SQL, TableConfig } from "drizzle-orm";
+import type {
+  PgAsyncDatabase,
+  PgColumn,
+  PgColumnBaseConfig,
+  PgTable,
+} from "drizzle-orm/pg-core";
 
 import type { ListBookingsQuery } from "../../adapter/contract.js";
 import type { AnySchema } from "../../schema/define-schema.js";
 import type { RecordRow } from "../codec.js";
-import { col } from "../query.js";
+import { col, recordTable } from "../query.js";
 import type { RecordTable as SharedRecordTable } from "../query.js";
 
 /** Any Postgres database or transaction. */
 // oxlint-disable-next-line typescript/no-explicit-any -- any database, whatever its driver and relations.
 export type AnyPgDatabase = PgAsyncDatabase<any, any>;
 
+/** A table whose columns hold a {@link RecordRow}'s values, so Drizzle infers its rows. */
+type RowTable = PgTable<
+  TableConfig<
+    Record<
+      string,
+      PgColumn<ColumnType, PgColumnBaseConfig & { data: RecordRow[string] }>
+    >
+  >
+>;
+
 /** A Booking or Plugin table of this dialect. */
-export type RecordTable = SharedRecordTable<PgTable>;
+export type RecordTable = SharedRecordTable<RowTable>;
+
+/**
+ * A table of the schema, its rows typed.
+ *
+ * @returns The table, with its columns by logical name.
+ */
+export function pgRecordTable(table: PgTable): RecordTable {
+  // SAFETY: a record table's columns are the schema's, of the kinds RecordRow holds.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
+  return recordTable(table as RowTable);
+}
 
 /** One Resource's rows of a table. */
 export interface ListRowsParams {
@@ -70,9 +96,7 @@ export function listRows(q: AnyPgDatabase): ListRows {
       )
       .orderBy(...sorted(within));
 
-    // SAFETY: a record table's columns are the schema's, of the kinds RecordRow holds.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
-    return rows as RecordRow[];
+    return rows;
   };
 }
 
@@ -102,40 +126,39 @@ async function listEach(
   const column = col(t, "resourceId");
   const type = sql.raw(column.getSQLType());
 
-  const requested = resourceIds.map(
+  const ids = resourceIds.map(
     (id, i) => sql`(${sql.raw(String(i))}, ${sql.param(id, column)}::${type})`
   );
+
+  const requested = q
+    .select({
+      position: sql`"position"`.mapWith(Number).as("position"),
+      resourceId: sql`"resource_id"`.as("resource_id"),
+    })
+    .from(
+      sql`(values ${sql.join(ids, sql`, `)}) as "fasti_ids" ("position", "resource_id")`
+    )
+    .as("fasti_requested");
 
   // Lateral, and sorted inside, so Postgres can't flatten it: each id is read by the plan of a list alone.
   // A plain join misjudges how many rows overlap the range, and scans a large table whole.
   const each = q
     .select()
     .from(t.table)
-    .where(
-      and(eq(column, sql`"fasti_requested"."resource_id"`), ...inRange(within))
-    )
+    .where(and(eq(column, requested.resourceId), ...inRange(within)))
     .orderBy(...sorted(within))
     .as("fasti_rows");
 
-  const own: RecordTable["columns"] = getColumns(each);
-
   const rows = await q
-    .select({
-      position: sql`"fasti_requested"."position"`.mapWith(Number),
-      row: own,
-    })
-    .from(
-      sql`(values ${sql.join(requested, sql`, `)}) as "fasti_requested" ("position", "resource_id")`
-    )
+    .select()
+    .from(requested)
     .crossJoinLateral(each)
-    .orderBy(...sorted({ ...within, t: { ...t, columns: own } }));
+    .orderBy(...sorted({ ...within, t: { ...t, columns: getColumns(each) } }));
 
   const lists = resourceIds.map((): RecordRow[] => []);
 
-  for (const { position, row } of rows) {
-    // SAFETY: as in listRows.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
-    listAt(lists, position).push(row as RecordRow);
+  for (const row of rows) {
+    listAt(lists, row.fasti_requested.position).push(row.fasti_rows);
   }
 
   return lists;
