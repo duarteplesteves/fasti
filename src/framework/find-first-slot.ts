@@ -51,28 +51,30 @@ export function findFirstSlot<S extends AnySchema, Tx>(
   Slot<S, Violation<string, unknown>> | null,
   FindSlotsError | PolicyLoadError
 > {
-  const { timezone } = params;
-
-  const search = searchResources(
+  const heads = searchResources(
     ctx,
     params.resourceIds,
     params,
     "to",
-    (free, resourceId) => {
-      const head = selectFirst(free);
+    (search, resourceId) => {
+      const accepted = selectFirst(search);
 
-      return head === null ? null : { head, resourceId };
+      return accepted === null
+        ? null
+        : { accepted, resourceId, timezone: search.timezone };
     }
   );
 
-  return Effect.map(search, (heads) => {
+  return Effect.map(heads, (found) => {
     // toSorted is stable: a tie keeps the Resource listed first.
-    const [winner] = heads
-      .filter((found) => found !== null)
-      .toSorted((x, y) => Temporal.Instant.compare(x.head.start, y.head.start));
+    const [winner] = found
+      .filter((head) => head !== null)
+      .toSorted((x, y) =>
+        Temporal.Instant.compare(x.accepted.start, y.accepted.start)
+      );
 
     return winner === undefined
       ? null
-      : zoneSlot<S>(winner.head, winner.resourceId, timezone);
+      : zoneSlot<S>(winner.accepted, winner.resourceId, winner.timezone);
   });
 }

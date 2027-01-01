@@ -1,5 +1,3 @@
-import { setTimeout } from "node:timers/promises";
-
 import { Effect } from "effect";
 import { assert, describe, expect, it } from "vitest";
 
@@ -17,6 +15,7 @@ import {
   midnights,
   plainSchema,
   refusing,
+  slowReads,
 } from "../test-utils/multi-search.js";
 import { unwrap } from "../test-utils/results.js";
 import { mintBookingId } from "./booking-id.js";
@@ -707,22 +706,7 @@ describe("findFirstSlot", () => {
     });
 
     it("gives a tie to the Resource listed first when its reads finish last", async () => {
-      const inner = memoryAdapter();
-      const finished: unknown[] = [];
-
-      const adapter = defineAdapter<undefined, "records">((s) => {
-        const raw = inner(s);
-
-        return {
-          ...raw,
-          listBookings: async (q) => {
-            await setTimeout(q.resourceId === "slow" ? 30 : 0);
-            finished.push(q.resourceId);
-
-            return await raw.listBookings(q);
-          },
-        };
-      });
+      const { adapter, finished } = slowReads();
 
       const scheduler = createScheduler({
         adapter,

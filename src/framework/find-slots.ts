@@ -93,8 +93,10 @@ export interface Accepted {
 /** One Resource's free ranges in start order, for a selector to judge. */
 export interface FreeSearch {
   readonly free: readonly MsRange[];
-  /** Whether any Policy applies. Then a selector must judge every range: a Policy's `check` runs for each candidate, and a throw in it fails the search. */
+  /** Whether any Policy applies. Then a selector must judge every range: a Policy's `check` runs for each candidate, and a throw in it is a defect. */
   readonly policed: boolean;
+  /** The validated timezone to zone Slots in. */
+  readonly timezone: string;
   /** Check every Policy on a range; `null` when it breaks an unrelaxed one. */
   readonly accept: (range: MsRange) => Accepted | null;
 }
@@ -286,6 +288,7 @@ function searchResource<S extends AnySchema, Tx, Selected>(
         },
         free: free.value,
         policed: policies.length > 0,
+        timezone: grid.timezone,
       },
       resourceId
     );
@@ -473,8 +476,6 @@ export function findSlots<S extends AnySchema, Tx>(
   FindSlotsError | PolicyLoadError
 > {
   return Effect.suspend(() => {
-    const { timezone } = params;
-
     const [bad, ...others] = checkSelection(ctx.schema, params);
 
     if (bad !== undefined) {
@@ -497,9 +498,9 @@ export function findSlots<S extends AnySchema, Tx>(
         ctx,
         params.resourceId,
         prepareSearch(ctx, params),
-        (free, resourceId) =>
-          listAccepted(free, (range) =>
-            zoneSlot<S>(range, resourceId, timezone)
+        (search, resourceId) =>
+          listAccepted(search, (accepted) =>
+            zoneSlot<S>(accepted, resourceId, search.timezone)
           )
       );
     }
@@ -510,9 +511,9 @@ export function findSlots<S extends AnySchema, Tx>(
       params,
       "resourceIds",
       // Comparing these numbers is far cheaper than comparing ZonedDateTimes.
-      (free, resourceId) =>
-        listAccepted(free, (range, startMs) => ({
-          slot: zoneSlot<S>(range, resourceId, timezone),
+      (search, resourceId) =>
+        listAccepted(search, (accepted, startMs) => ({
+          slot: zoneSlot<S>(accepted, resourceId, search.timezone),
           startMs,
         }))
     ).pipe(
