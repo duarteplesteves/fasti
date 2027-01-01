@@ -20,6 +20,7 @@ import type {
 } from "../adapter/contract.js";
 import { isLockTimeout } from "../adapter/lock-timeout.js";
 import type { BookingRecord, ResourceIdOf } from "../adapter/records.js";
+import { searchReads } from "../adapter/search-reads.js";
 import type { BookingId } from "../core/types.js";
 import type { AnySchema } from "../schema/define-schema.js";
 import { AdapterError, isAdapterError } from "./errors.js";
@@ -81,6 +82,12 @@ export interface EffectLocked<S extends AnySchema, Tx> extends EffectReads<S> {
 
 /** An Adapter as Effects: the only place a Promise Adapter becomes Effect. */
 export interface EffectAdapter<S extends AnySchema, Tx> extends EffectReads<S> {
+  /**
+   * The reads for one search over several Resources, which the Adapter may group.
+   *
+   * @returns Reads that only this search may use.
+   */
+  readonly searchReads: () => EffectReads<S>;
   /** Run `work` under the Resource Lock, with the caller's services (so its `Clock` too); the unit commits iff `work` succeeds (Invariant 3). */
   readonly withResourceLock: <A, E, R>(
     resourceId: ResourceIdOf<S>,
@@ -194,6 +201,7 @@ export function liftAdapter<S extends AnySchema, Tx>(
 
   return {
     ...liftReads(raw),
+    searchReads: () => liftReads(searchReads<S>(raw)),
     withResourceLock: <A, E, R>(
       resourceId: ResourceIdOf<S>,
       callbacks: CallbackOptions,

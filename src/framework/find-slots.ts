@@ -18,6 +18,7 @@ import type { BookingId, SlotDuration } from "../core/types.js";
 import type { AnySchema, Fields } from "../schema/define-schema.js";
 import { fieldPatch, floorMs } from "./booking.js";
 import type { FieldsPatch } from "./booking.js";
+import type { EffectReads } from "./effect-adapter.js";
 import { AdapterError } from "./errors.js";
 import type { BookingNotFound, PolicyLoadError } from "./errors.js";
 import { getBooking } from "./get-booking.js";
@@ -198,11 +199,11 @@ export function zoneSlot<S extends AnySchema>(
 /** Run one Resource's duration selector before any reads, inside the Effect so a throw is a defect. `select` judges its free ranges and picks what to return. */
 function searchResource<S extends AnySchema, Tx, Selected>(
   ctx: ActionContext<S, Tx>,
+  reads: EffectReads<S>,
   resourceId: ResourceIdOf<S>,
   { grid, policyInputs, excludeBookingId }: PreparedSearch<S>,
   select: (search: FreeSearch, resourceId: ResourceIdOf<S>) => Selected
 ): Effect.Effect<Selected, FindSlotsError | PolicyLoadError> {
-  const { adapter } = ctx;
   const { from, to } = grid;
 
   return Effect.gen(function* findSlotsRun() {
@@ -242,7 +243,7 @@ function searchResource<S extends AnySchema, Tx, Selected>(
       [
         occupants(
           ctx,
-          adapter,
+          reads,
           "booking",
           resourceId,
           range,
@@ -250,7 +251,7 @@ function searchResource<S extends AnySchema, Tx, Selected>(
           "unbounded"
         ),
         loadPolicies(
-          adapter,
+          reads,
           policies,
           { ...range, now, resourceId },
           resolveFields,
@@ -392,11 +393,17 @@ export function searchResources<S extends AnySchema, Tx, Selected>(
     return Effect.fail(valid.error);
   }
 
-  const runs = resourceIds.map((resourceId) =>
-    searchResource(ctx, resourceId, search, select)
-  );
+  // Suspended, so each run of the search has reads of its own. One Resource has nothing to group.
+  return Effect.suspend(() => {
+    const reads =
+      resourceIds.length > 1 ? ctx.adapter.searchReads() : ctx.adapter;
 
-  return Effect.all(runs, { concurrency: MAX_CONCURRENT_RESOURCES });
+    return Effect.forEach(
+      resourceIds,
+      (resourceId) => searchResource(ctx, reads, resourceId, search, select),
+      { concurrency: MAX_CONCURRENT_RESOURCES }
+    );
+  });
 }
 
 /**
@@ -496,6 +503,7 @@ export function findSlots<S extends AnySchema, Tx>(
       // Not `searchResources`: this reports a bad chosen duration together with the Policy inputs' issues.
       return searchResource(
         ctx,
+        ctx.adapter,
         params.resourceId,
         prepareSearch(ctx, params),
         (search, resourceId) =>

@@ -146,7 +146,7 @@ const slots = await scheduler.findSlots({
 - **All or nothing.** When one Resource fails, such as with an `AdapterError`, the whole search does: a Resource is never left out silently.
 - **Repeated and no ids.** A Resource listed twice is searched, counted and listed twice. An empty list gives `[]`, as long as the search is valid for one Resource.
 - **The limit is shared.** `resourceIds.length` × Grid times must stay within 10,000, or it's `InvalidParams` at `resourceIds` before anything is read. A month at 15 minutes is 2,880 Grid times, so three Resources fit and four don't: split the range or the Resources.
-- **Reads grow with the Resources.** Each one makes its own reads and Policy `load`s, for at most eight Resources at a time. It's one call, not one query.
+- **Reads grow with the Resources.** Each one makes its own reads and Policy `load`s, for at most eight Resources at a time. It's one call, not one query. The Drizzle Postgres Adapter puts the same list for four Resources in one query when they are asked for together.
 
 ## `findFirstSlot`
 
