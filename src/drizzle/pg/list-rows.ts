@@ -177,7 +177,8 @@ const nextTurn = typeof setImmediate === "function" ? setImmediate : setTimeout;
 /** The lists waiting for the next turn. */
 interface Pending {
   readonly resourceIds: ListRowsParams["resourceId"][];
-  readonly lists: Promise<RecordRow[][]>;
+  /** A partial group leaves each caller to run its own query. */
+  readonly lists: Promise<RecordRow[][] | undefined>;
 }
 
 /**
@@ -190,40 +191,23 @@ export function groupedListRows(q: AnyPgDatabase): ListRows {
   const alone = listRows(q);
   const pending = new Map<string, Pending>();
 
-  /** `resourceIds` is the group's own array: calls add to it until the next turn. */
   async function readNextTurn(
     key: string,
     within: TableRange,
     resourceIds: readonly ListRowsParams["resourceId"][]
-  ): Promise<RecordRow[][]> {
+  ): Promise<RecordRow[][] | undefined> {
     // oxlint-disable-next-line promise/avoid-new -- a timer takes only a callback.
     await new Promise<void>((resolve) => {
       nextTurn(resolve);
     });
+
+    if (resourceIds.length === GROUP_SIZE) {
+      return await listEach(q, within, resourceIds);
+    }
+
     pending.delete(key);
 
-    const grouped = resourceIds.length - (resourceIds.length % GROUP_SIZE);
-
-    const queries = Array.from(
-      { length: grouped / GROUP_SIZE },
-      async (_, i) =>
-        await listEach(
-          q,
-          within,
-          resourceIds.slice(i * GROUP_SIZE, (i + 1) * GROUP_SIZE)
-        )
-    );
-
-    const [shared, rest] = await Promise.all([
-      Promise.all(queries),
-      Promise.all(
-        resourceIds
-          .slice(grouped)
-          .map(async (resourceId) => await alone({ ...within, resourceId }))
-      ),
-    ]);
-
-    return [...shared.flat(), ...rest];
+    return undefined;
   }
 
   return async ({ resourceId, ...within }) => {
@@ -245,8 +229,15 @@ export function groupedListRows(q: AnyPgDatabase): ListRows {
     }
 
     const position = group.resourceIds.push(resourceId) - 1;
+
+    if (group.resourceIds.length === GROUP_SIZE) {
+      pending.delete(key);
+    }
+
     const lists = await group.lists;
 
-    return listAt(lists, position);
+    return lists === undefined
+      ? await alone({ ...within, resourceId })
+      : listAt(lists, position);
   };
 }

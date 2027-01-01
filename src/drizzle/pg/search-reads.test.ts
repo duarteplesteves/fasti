@@ -417,6 +417,53 @@ describe.skipIf(url === undefined)("multi-Resource reads on Postgres", () => {
     expect(take().toSorted()).toStrictEqual(alone);
   });
 
+  it.each([
+    { count: 2, successful: 1 },
+    { count: 6, successful: 5 },
+    { count: 8, successful: 4 },
+  ])(
+    "isolates a failed Policy query from other queries in the same range ($count reads)",
+    async ({ count, successful }) => {
+      const outcomes: string[] = [];
+
+      const probe = definePolicy(
+        schema,
+        { appliesTo: ["book"], name: "probe" },
+        async ({ reads, resourceId }) => {
+          if (resourceId === first) {
+            const overlapping = { from: monday, to: monday.add({ hours: 20 }) };
+
+            const results = await Promise.allSettled(
+              [...ids.slice(0, count - 1), "not-a-uuid"].map(
+                async (id) =>
+                  await reads.listBookings({ overlapping, resourceId: id })
+              )
+            );
+
+            outcomes.push(...results.map((result) => result.status));
+          }
+
+          return null;
+        },
+        () => null
+      );
+
+      const app = createScheduler({
+        adapter: grouped(),
+        policies: [probe],
+        schema,
+      });
+
+      unwrap(await app.findSlots({ ...day, resourceIds: [first, second] }));
+
+      expect(outcomes).toStrictEqual(
+        ids
+          .slice(0, count)
+          .map((_, i) => (i < successful ? "fulfilled" : "rejected"))
+      );
+    }
+  );
+
   it("fails only the search whose read fails, with the driver's error, even after an early match", async () => {
     const resourceIds = [...ids, "not-a-uuid"];
 
