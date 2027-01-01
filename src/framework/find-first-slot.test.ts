@@ -1,6 +1,8 @@
+import { Effect } from "effect";
 import { assert, describe, expect, it } from "vitest";
 
 import { defineAdapter } from "../adapter/index.js";
+import { Scheduler as EffectScheduler } from "../effect/index.js";
 import { createScheduler, definePolicy } from "../index.js";
 import { memoryAdapter } from "../memory/index.js";
 import {
@@ -13,6 +15,7 @@ import {
   midnights,
   plainSchema,
   refusing,
+  slowReads,
 } from "../test-utils/multi-search.js";
 import { unwrap } from "../test-utils/results.js";
 import { mintBookingId } from "./booking-id.js";
@@ -555,5 +558,234 @@ describe("findFirstSlot", () => {
 
       expect(result.error._tag).toBe("AdapterError");
     });
+  });
+
+  describe("after it has found a free slot", () => {
+    /** Three starts per Resource, from 08:00 UTC. */
+    const three = {
+      duration: 60,
+      from: nine,
+      interval: 60,
+      resourceIds: ["a", "b"],
+      timezone: "UTC",
+      to: nine.add({ hours: 3 }),
+    } as const;
+
+    it("still checks every candidate in order, whether the Policy allows, refuses or is relaxed", async () => {
+      const checked: string[] = [];
+
+      /** No `load`. Refuses only 08:00 on `a`. */
+      const gate = definePolicy(
+        plainSchema,
+        { appliesTo: ["book"], name: "gate" },
+        ({ resourceId, start }) => {
+          checked.push(`${start.toZonedDateTimeISO("UTC").hour} ${resourceId}`);
+
+          return resourceId === "a" && start.equals(nine) ? { at: 8 } : null;
+        }
+      );
+
+      const scheduler = createScheduler({
+        adapter: memoryAdapter(),
+        policies: [gate],
+        schema: plainSchema,
+      });
+
+      const every = ["8 a", "9 a", "10 a", "8 b", "9 b", "10 b"];
+      const strict = unwrap(await scheduler.findFirstSlot(three));
+
+      expect(strict).toMatchObject({ resourceId: "b", waived: [] });
+      expect(checked.splice(0)).toStrictEqual(every);
+
+      const relaxed = unwrap(
+        await scheduler.findFirstSlot({ ...three, relax: ["gate"] })
+      );
+
+      expect(relaxed?.resourceId).toBe("a");
+      expect(relaxed?.waived).toStrictEqual([
+        { detail: { at: 8 }, policy: "gate" },
+      ]);
+      expect(checked).toStrictEqual(every);
+    });
+
+    it("still rejects when a later check throws, relaxed or not", async () => {
+      const broken = definePolicy(
+        plainSchema,
+        { appliesTo: ["book"], name: "broken" },
+        ({ start }) => {
+          if (!start.equals(nine)) {
+            throw new Error("later check");
+          }
+
+          return null;
+        }
+      );
+
+      const scheduler = createScheduler({
+        adapter: memoryAdapter(),
+        policies: [broken],
+        schema: plainSchema,
+      });
+
+      for (const relax of [[], ["broken"]] as const) {
+        await expect(
+          scheduler.findFirstSlot({ ...three, relax, resourceIds: ["a"] })
+        ).rejects.toThrow("later check");
+      }
+    });
+
+    it("still rejects when a later Resource's load throws", async () => {
+      const broken = definePolicy(
+        plainSchema,
+        { appliesTo: ["book"], name: "broken" },
+        ({ resourceId }) => {
+          if (resourceId === "b") {
+            throw new Error("later load");
+          }
+
+          return null;
+        },
+        () => null
+      );
+
+      const scheduler = createScheduler({
+        adapter: memoryAdapter(),
+        policies: [broken],
+        schema: plainSchema,
+      });
+
+      await expect(scheduler.findFirstSlot(three)).rejects.toThrow(
+        "later load"
+      );
+    });
+
+    it("without Policies, still chooses every duration, and reads as far as the longest", async () => {
+      const inner = memoryAdapter();
+      const calls: string[] = [];
+
+      const adapter = defineAdapter<undefined, "records">((s) => {
+        const raw = inner(s);
+
+        return {
+          ...raw,
+          listBookings: async (q) => {
+            calls.push(
+              `${String(q.resourceId)} to ${String(q.overlapping.to)}`
+            );
+
+            return await raw.listBookings(q);
+          },
+        };
+      });
+
+      const scheduler = createScheduler({
+        adapter,
+        policies: [],
+        schema: plainSchema,
+      });
+
+      const first = unwrap(
+        await scheduler.findFirstSlot({
+          ...three,
+          duration: (start) => {
+            calls.push(`choose ${start.hour}`);
+
+            return start.hour === 10 ? 120 : 15;
+          },
+          resourceIds: ["a"],
+        })
+      );
+
+      expect(first?.end.toInstant()).toStrictEqual(nine.add({ minutes: 15 }));
+      expect(calls).toStrictEqual([
+        "choose 8",
+        "choose 9",
+        "choose 10",
+        "a to 2030-06-03T13:00:00Z",
+      ]);
+    });
+
+    it("gives a tie to the Resource listed first when its reads finish last", async () => {
+      const { adapter, finished } = slowReads();
+
+      const scheduler = createScheduler({
+        adapter,
+        policies: [],
+        schema: plainSchema,
+      });
+
+      const first = unwrap(
+        await scheduler.findFirstSlot({
+          ...three,
+          resourceIds: ["slow", "fast"],
+        })
+      );
+
+      expect(finished).toStrictEqual(["fast", "slow"]);
+      expect(first?.resourceId).toBe("slow");
+    });
+  });
+
+  it("zones the slot in the search's timezone, on either side of a DST change", async () => {
+    const scheduler = createScheduler({
+      adapter: memoryAdapter(),
+      policies: [],
+      schema: plainSchema,
+    });
+
+    for (const [from, start, end] of [
+      // The fold: 01:00 comes twice.
+      [
+        "2030-11-03T05:00:00Z",
+        "2030-11-03T01:00:00-04:00[America/New_York]",
+        "2030-11-03T01:00:00-05:00[America/New_York]",
+      ],
+      // The gap: 02:00 doesn't exist.
+      [
+        "2030-03-10T06:00:00Z",
+        "2030-03-10T01:00:00-05:00[America/New_York]",
+        "2030-03-10T03:00:00-04:00[America/New_York]",
+      ],
+    ] as const) {
+      const first = unwrap(
+        await scheduler.findFirstSlot({
+          duration: 60,
+          from: Temporal.Instant.from(from),
+          interval: 60,
+          resourceIds: ["a", "a"],
+          timezone: "America/New_York",
+          to: Temporal.Instant.from(from).add({ hours: 3 }),
+        })
+      );
+
+      expect({
+        ...first,
+        end: String(first?.end),
+        start: String(first?.start),
+      }).toStrictEqual({ end, resourceId: "a", start, waived: [] });
+    }
+  });
+
+  it("works in the Effect form", async () => {
+    class First extends EffectScheduler<First, typeof plainSchema, undefined>()(
+      "test/First"
+    ) {}
+
+    const first = await Effect.gen(function* run() {
+      const scheduler = yield* First;
+
+      return yield* scheduler.findFirstSlot({
+        ...day,
+        resourceIds: ["b", "a"],
+      });
+    }).pipe(
+      Effect.provide(
+        First.layer({ adapter: memoryAdapter(), schema: plainSchema })
+      ),
+      Effect.runPromise
+    );
+
+    expect(first?.resourceId).toBe("b");
+    expect(first?.start.toInstant()).toStrictEqual(day.from);
   });
 });

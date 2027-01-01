@@ -1,4 +1,4 @@
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout } from "node:timers/promises";
 
 import { defineAdapter } from "../adapter/index.js";
 import { column, defineSchema } from "../index.js";
@@ -65,4 +65,26 @@ export function instrumented(failing?: string) {
   });
 
   return { adapter, inner, reads };
+}
+
+/** A memory Adapter whose reads for the Resource `slow` finish last; `finished` lists the ids in the order theirs did. */
+export function slowReads() {
+  const inner = memoryAdapter();
+  const finished: unknown[] = [];
+
+  const adapter = defineAdapter<undefined, "records">((s) => {
+    const raw = inner(s);
+
+    return {
+      ...raw,
+      listBookings: async (q) => {
+        await setTimeout(q.resourceId === "slow" ? 30 : 0);
+        finished.push(q.resourceId);
+
+        return await raw.listBookings(q);
+      },
+    };
+  });
+
+  return { adapter, finished };
 }
