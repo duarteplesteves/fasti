@@ -32,7 +32,13 @@ export function findFirstSlot<S extends AnySchema, Tx>(
   Slot<S, Violation<string, unknown>> | null,
   FindSlotsError | PolicyLoadError
 > {
-  return searchResources(ctx, params.resourceIds, params, "to").pipe(
+  return searchResources(
+    ctx,
+    params.resourceIds,
+    params,
+    "to",
+    (slot) => slot
+  ).pipe(
     // Each list is in start order, and toSorted is stable: a tie keeps the Resource listed first.
     Effect.map(
       (lists) =>
