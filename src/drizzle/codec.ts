@@ -1,4 +1,5 @@
 import { decodeValue, encodeValue } from "../adapter/column-value.js";
+import type { ColumnValue } from "../adapter/column-value.js";
 import type { StoredRecord, StoredValue } from "../adapter/contract.js";
 import type { BookingChanges, BookingRecord } from "../adapter/records.js";
 import type { Json } from "../schema/column.js";
@@ -9,12 +10,6 @@ import type { TableDef } from "../schema/table.js";
 /** A value a record holds. */
 type RecordValue = string | number | boolean | Temporal.Instant | null;
 
-/** A value of a row as Drizzle reads and writes it: `Date` in place of Instants. */
-type RowValue = string | number | boolean | Date | null;
-
-/** A Booking row: logical keys, `Date`s, and the stored Status. */
-export type Row = Readonly<Record<string, RowValue>>;
-
 /**
  * Record → row: Instants become `Date`s (milliseconds, I7), everything else as is.
  * Keys left `undefined` (an update's changes leave them out) are dropped, giving a partial row.
@@ -23,7 +18,7 @@ export type Row = Readonly<Record<string, RowValue>>;
  */
 export function encodeRow<S extends AnySchema>(
   record: BookingRecord<S> | BookingChanges<S>
-): Row {
+): RecordRow {
   return Object.fromEntries(
     // SAFETY: Booking records hold only RecordValues; TS can't resolve a generic S's Developer Fields to them.
     Object.entries(record as Readonly<Record<string, RecordValue | undefined>>)
@@ -42,7 +37,9 @@ export function encodeRow<S extends AnySchema>(
  *
  * @returns The record values, by column key.
  */
-export function decodeRow(row: Row): Readonly<Record<string, RecordValue>> {
+export function decodeRow(
+  row: RecordRow
+): Readonly<Record<string, ColumnValue>> {
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [
       key,
@@ -61,7 +58,7 @@ export function decodeRow(row: Row): Readonly<Record<string, RecordValue>> {
 export function encodeBooking<S extends AnySchema>(
   codec: StatusCodec<string>,
   record: BookingRecord<S> | BookingChanges<S>
-): Row {
+): RecordRow {
   const row = encodeRow(record);
 
   return record.status === undefined
@@ -75,15 +72,18 @@ export function encodeBooking<S extends AnySchema>(
  * @returns The Booking record.
  */
 export function decodeBooking<S extends AnySchema>(
-  codec: StatusCodec<string>,
-  row: Row
+  codec: Pick<StatusCodec<string>, "fromStored">,
+  row: RecordRow
 ): BookingRecord<S> {
-  const stored = String(row["status"]);
-  const status = codec.fromStored(stored);
+  const stored = row["status"];
+
+  const status =
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- fromStored validates the string against the schema.
+    typeof stored === "string" ? codec.fromStored(stored) : undefined;
 
   if (status === undefined) {
     throw new Error(
-      `drizzleAdapter: stored Status "${stored}" is not in the schema`
+      `drizzleAdapter: stored Status ${JSON.stringify(stored)} is not in the schema`
     );
   }
 
@@ -92,7 +92,7 @@ export function decodeBooking<S extends AnySchema>(
   return { ...decodeRow(row), status } as BookingRecord<S>;
 }
 
-/** A Plugin record row as Drizzle reads and writes it: `Date`s for Instants, ISO strings for dates and times, JSON as is. */
+/** A Booking or Plugin record row as Drizzle reads and writes it: `Date`s for Instants, ISO strings for dates and times, JSON as is. */
 export type RecordRow = Readonly<Record<string, Date | Json>>;
 
 /**

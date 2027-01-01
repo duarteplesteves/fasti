@@ -1,12 +1,11 @@
-import { DrizzleQueryError, and, asc, eq, gt, is, lt, sql } from "drizzle-orm";
+import { DrizzleQueryError, and, eq, is, sql } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
-import type { PgAsyncDatabase, PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 
 import { defineAdapter } from "../../adapter/contract.js";
 import type {
   Adapter,
   AdapterReads,
-  ListBookingsQuery,
   RecordReads,
   RecordWrites,
   SchemaAdapter,
@@ -23,6 +22,7 @@ import type {
   PostgresAdapterOptions,
 } from "../../adapter/postgres-lock.js";
 import { retryTransient } from "../../adapter/retry.js";
+import { withSearchReads } from "../../adapter/search-reads.js";
 import { noOverlapConstraint } from "../../schema/backstop-sql.js";
 import type { AnySchema } from "../../schema/define-schema.js";
 import { statusCodec } from "../../schema/status-codec.js";
@@ -34,13 +34,11 @@ import {
   encodeBooking,
   encodeRecord,
 } from "../codec.js";
-import type { RecordRow, Row } from "../codec.js";
-import { col, query, recordTable } from "../query.js";
-import type { RecordTable as SharedRecordTable } from "../query.js";
+import type { RecordRow } from "../codec.js";
+import { col, query } from "../query.js";
+import { groupedListRows, listRows, pgRecordTable } from "./list-rows.js";
+import type { AnyPgDatabase, ListRows, RecordTable } from "./list-rows.js";
 import { bookingTable, recordTables } from "./tables.js";
-
-// oxlint-disable-next-line typescript/no-explicit-any -- any database, whatever its driver and relations.
-type AnyPgDatabase = PgAsyncDatabase<any, any>;
 
 /** A root client: every Drizzle transaction has a `rollback`, and no root client does. */
 type RootPgDatabase = AnyPgDatabase & { readonly rollback?: never };
@@ -49,36 +47,6 @@ type RootPgDatabase = AnyPgDatabase & { readonly rollback?: never };
 type TxOf<DB extends AnyPgDatabase> = Parameters<
   Parameters<DB["transaction"]>[0]
 >[0];
-
-/** A Booking or Plugin table of this dialect. */
-type RecordTable = SharedRecordTable<PgTable>;
-
-/**
- * The rows of `t` on the Resource overlapping the half-open range, sorted by `start`, then `id`.
- *
- * @returns A promise of the overlapping rows.
- */
-async function overlapping<S extends AnySchema>(
-  q: AnyPgDatabase,
-  t: RecordTable,
-  { overlapping: { from, to }, resourceId }: ListBookingsQuery<S>
-): Promise<Row[]> {
-  const rows = await q
-    .select()
-    .from(t.table)
-    .where(
-      and(
-        eq(col(t, "resourceId"), resourceId),
-        lt(col(t, "start"), new Date(to.epochMilliseconds)),
-        gt(col(t, "end"), new Date(from.epochMilliseconds))
-      )
-    )
-    .orderBy(asc(col(t, "start")), asc(col(t, "id")));
-
-  // SAFETY: a record table's columns are the schema's, of the kinds Row holds.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
-  return rows as Row[];
-}
 
 /**
  * The row of `t` with this id, if any.
@@ -89,16 +57,14 @@ async function byId(
   q: AnyPgDatabase,
   t: RecordTable,
   id: string
-): Promise<Row | undefined> {
+): Promise<RecordRow | undefined> {
   const [row] = await q
     .select()
     .from(t.table)
     .where(eq(col(t, "id"), id))
     .limit(1);
 
-  // SAFETY: as in overlapping.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
-  return row as Row | undefined;
+  return row;
 }
 
 /**
@@ -198,17 +164,18 @@ function pluginTablesOf(schema: AnySchema): (table: string) => PluginTable {
       throw new Error(`drizzleAdapter: no Plugin table "${table}"`);
     }
 
-    return { def, t: recordTable(t) };
+    return { def, t: pgRecordTable(t) };
   };
 }
 
 /**
- * The record reads over `q`.
+ * The record reads over `q`, its lists through `list`.
  *
  * @returns The record reads.
  */
 function recordReads<S extends AnySchema>(
   q: AnyPgDatabase,
+  list: ListRows,
   pluginTable: (table: string) => PluginTable
 ): RecordReads<S> {
   return {
@@ -224,29 +191,10 @@ function recordReads<S extends AnySchema>(
       const rows = await query(
         "listRecords",
         async () =>
-          await q
-            .select()
-            .from(t.table)
-            .where(
-              and(
-                eq(col(t, "resourceId"), resourceId),
-                ...(range === undefined || !def.timed
-                  ? []
-                  : [
-                      lt(col(t, "start"), new Date(range.to.epochMilliseconds)),
-                      gt(col(t, "end"), new Date(range.from.epochMilliseconds)),
-                    ])
-              )
-            )
-            .orderBy(
-              ...(def.timed ? [asc(col(t, "start"))] : []),
-              asc(col(t, "id"))
-            )
+          await list({ overlapping: range, resourceId, t, timed: def.timed })
       );
 
-      // SAFETY: a record table's columns are the schema's, of the kinds RecordRow holds.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the table is typed generically.
-      return (rows as RecordRow[]).map((row) => decodeRecord(def, row));
+      return rows.map((row) => decodeRecord(def, row));
     },
   };
 }
@@ -333,15 +281,18 @@ export function createDrizzleAdapter<DB extends RootPgDatabase>(
   return defineAdapter(
     <S extends AnySchema>(schema: S): SchemaAdapter<S, TxOf<DB>, "records"> => {
       const table = bookingTable(schema);
-      const bookings = recordTable(table);
+      const bookings = pgRecordTable(table);
       const codec = statusCodec(schema);
       const noOverlap = noOverlapConstraint(schema);
       const pluginTable = pluginTablesOf(schema);
       const uuidIds = schema.resource.idType.kind === "uuid";
 
-      function reads(q: AnyPgDatabase): AdapterReads<S> & RecordReads<S> {
+      function reads(
+        q: AnyPgDatabase,
+        list: ListRows = listRows(q)
+      ): AdapterReads<S> & RecordReads<S> {
         return {
-          ...recordReads<S>(q, pluginTable),
+          ...recordReads<S>(q, list, pluginTable),
           getBooking: async (id) => {
             const row = await query(
               "getBooking",
@@ -350,10 +301,10 @@ export function createDrizzleAdapter<DB extends RootPgDatabase>(
 
             return row === undefined ? null : decodeBooking<S>(codec, row);
           },
-          listBookings: async (range) => {
+          listBookings: async (params) => {
             const rows = await query(
               "listBookings",
-              async () => await overlapping(q, bookings, range)
+              async () => await list({ ...params, t: bookings, timed: true })
             );
 
             return rows.map((row) => decodeBooking<S>(codec, row));
@@ -455,7 +406,7 @@ export function createDrizzleAdapter<DB extends RootPgDatabase>(
           ),
       };
 
-      return {
+      const bound: SchemaAdapter<S, TxOf<DB>, "records"> = {
         ...singleAttempt,
         // The whole unit reruns on a transient error, `work` and the developer's writes in `tx` included.
         withResourceLock: async (lockedId, work) =>
@@ -464,6 +415,10 @@ export function createDrizzleAdapter<DB extends RootPgDatabase>(
             isPgTransient
           ),
       };
+
+      return withSearchReads<S, typeof bound>(bound, () =>
+        reads(db, groupedListRows(db))
+      );
     }
   );
 }

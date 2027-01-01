@@ -96,3 +96,12 @@ This removes the cost in the Consequences above: a new entity no longer widens t
 - **`withResourceLock` may reject while `work` still runs.** Prisma races the callback against its deadline and rejects without waiting for it. The Framework, not the Adapter, deals with what still runs (ADR 017's amendment of the same day).
 - **`expired`, optional on the locked handle**, says that the transaction has ended without `work`. The rejection alone comes too late: Prisma first throws its connection away, and a Hook could start in between. The Prisma Adapter reads it from `tx.invalidated`, which is public. An Adapter whose client always waits for `work` leaves it out.
 - **An Adapter never reruns `work` before the last run has settled.** Prisma's deadline isn't a transient error, so nothing retries it.
+
+## Amendment (2027-01-01): the Drizzle Postgres Adapter groups a search's lists (#352)
+
+A search over several Resources asks for the same lists once per Resource. The contract doesn't change: the Drizzle Postgres Adapter groups them privately.
+
+- **What is grouped.** `listBookings` and `listRecords` calls of one search, for the same table and exact range, made before the event loop's next turn. Every four Resources share a query; any left over are read alone. Nothing is read early or kept, and `getBooking`, units of work and single-Resource searches are as before.
+- **How the Framework gets it.** An internal map from the bound Adapter to reads for one search. A copy or wrapper of the Adapter isn't in the map, so a verb an app replaces is never bypassed. Every other Adapter gets one call per Resource.
+- **Why four.** One query reads its Resources in turn, where several connections read them at once. On 750,000 Bookings, larger groups made a lone search slower than no grouping.
+- **The cost.** A failed query fails the lists asked for with it. The search fails on any of them anyway, unless a Policy's `load` catches its own failed read: then the others still fail.

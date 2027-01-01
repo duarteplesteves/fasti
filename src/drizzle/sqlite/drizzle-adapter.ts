@@ -27,7 +27,7 @@ import {
   encodeBooking,
   encodeRecord,
 } from "../codec.js";
-import type { RecordRow, Row } from "../codec.js";
+import type { RecordRow } from "../codec.js";
 import { col, query, recordTable } from "../query.js";
 import type { RecordTable as SharedRecordTable } from "../query.js";
 import { bookingTable, recordTables } from "./tables.js";
@@ -99,7 +99,7 @@ async function overlapping<S extends AnySchema>(
   t: RecordTable,
   { overlapping: { from, to }, resourceId }: ListBookingsQuery<S>,
   onResource: OnResource
-): Promise<Row[]> {
+): Promise<RecordRow[]> {
   const rows = await q
     .select()
     .from(t.table)
@@ -124,7 +124,7 @@ async function byId(
   q: AnyAsyncSQLiteDatabase,
   t: RecordTable,
   id: string
-): Promise<Row | undefined> {
+): Promise<RecordRow | undefined> {
   const [row] = await q
     .select()
     .from(t.table)

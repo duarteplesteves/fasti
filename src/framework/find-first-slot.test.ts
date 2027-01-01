@@ -766,25 +766,35 @@ describe("findFirstSlot", () => {
     }
   });
 
-  it("works in the Effect form", async () => {
+  it("runs the Effect on exactly the Resources counted at preflight", async () => {
     class First extends EffectScheduler<First, typeof plainSchema, undefined>()(
       "test/First"
     ) {}
 
+    const { adapter, reads } = instrumented();
+
     const first = await Effect.gen(function* run() {
       const scheduler = yield* First;
+      const resourceIds = ["b", "a"];
 
-      return yield* scheduler.findFirstSlot({
+      const search = scheduler.findFirstSlot({
         ...day,
-        resourceIds: ["b", "a"],
+        interval: 30,
+        resourceIds,
+        to: day.from.add({ minutes: 30 * 5000 }),
       });
+
+      // A third Resource would exceed the 10,000 Grid times already budgeted.
+      resourceIds.push("c");
+
+      return yield* search;
     }).pipe(
-      Effect.provide(
-        First.layer({ adapter: memoryAdapter(), schema: plainSchema })
-      ),
+      Effect.provide(First.layer({ adapter, schema: plainSchema })),
       Effect.runPromise
     );
 
+    expect(reads.resourceIds).toHaveLength(2);
+    expect(reads.resourceIds).toStrictEqual(expect.arrayContaining(["a", "b"]));
     expect(first?.resourceId).toBe("b");
     expect(first?.start.toInstant()).toStrictEqual(day.from);
   });
