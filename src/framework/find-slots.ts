@@ -377,11 +377,13 @@ function checkPreflight<S extends AnySchema>(
  */
 export function searchResources<S extends AnySchema, Tx, Selected>(
   ctx: ActionContext<S, Tx>,
-  resourceIds: readonly ResourceIdOf<S>[],
+  requestedIds: readonly ResourceIdOf<S>[],
   params: SearchInput & SearchOptions,
   overRangePath: OverRangePath,
   select: (search: FreeSearch, resourceId: ResourceIdOf<S>) => Selected
 ): Effect.Effect<readonly Selected[], FindSlotsError | PolicyLoadError> {
+  // The caller can change its array between preflight and running the Effect.
+  const resourceIds = [...requestedIds];
   const search = prepareSearch(ctx, params);
 
   const valid = checked(
