@@ -72,12 +72,14 @@ export function encodeBooking<S extends AnySchema>(
  * @returns The Booking record.
  */
 export function decodeBooking<S extends AnySchema>(
-  codec: StatusCodec<string>,
+  codec: Pick<StatusCodec<string>, "fromStored">,
   row: RecordRow
 ): BookingRecord<S> {
   const stored = row["status"];
-  const known = codec.allStored.find((s) => s === stored);
-  const status = known === undefined ? undefined : codec.fromStored(known);
+
+  const status =
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- fromStored validates the string against the schema.
+    typeof stored === "string" ? codec.fromStored(stored) : undefined;
 
   if (status === undefined) {
     throw new Error(
